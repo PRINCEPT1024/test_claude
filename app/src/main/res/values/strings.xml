@@ -1,0 +1,39 @@
+<resources>
+    <string name="app_name">InkNotes</string>
+    <string name="new_note">New note</string>
+    <string name="untitled">Untitled note</string>
+    <string name="empty_notes">No notes yet.\nTap “New note” to start writing, drawing or adding pictures.</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="delete_note">Delete note</string>
+    <string name="delete_note_q">Delete this note?</string>
+    <string name="delete_note_msg">The note and its pictures will be permanently removed.</string>
+
+    <string name="tool_select">Select &amp; move</string>
+    <string name="tool_pen">Pen</string>
+    <string name="tool_highlighter">Highlighter</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="tool_text">Text</string>
+    <string name="insert_image">Picture</string>
+    <string name="size">Size</string>
+    <string name="color_swatch">Colour</string>
+
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="undo_short">Undo</string>
+    <string name="stylus_only">Draw with stylus only</string>
+    <string name="page_style">Page style</string>
+    <string name="bg_plain">Plain</string>
+    <string name="bg_ruled">Ruled</string>
+    <string name="bg_grid">Grid</string>
+    <string name="bg_dots">Dots</string>
+    <string name="reset_view">Reset zoom</string>
+
+    <string name="add_text">Add text</string>
+    <string name="edit_text">Edit text</string>
+    <string name="text_hint">Type here…</string>
+
+    <string name="image_import_failed">Couldn’t open that picture</string>
+    <string name="hint_pin">Drag to move, drag the corner to resize. Tap 📌 to pin it so you can write on it.</string>
+    <string name="stylus_detected">Stylus detected: fingers now pan and zoom, the stylus writes.</string>
+</resources>

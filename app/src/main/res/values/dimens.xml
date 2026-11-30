@@ -1,0 +1,5 @@
+<resources>
+    <dimen name="swatch_size">36dp</dimen>
+    <dimen name="swatch_margin">2dp</dimen>
+    <dimen name="note_card_min_width">180dp</dimen>
+</resources>

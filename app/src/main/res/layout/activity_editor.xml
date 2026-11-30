@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/colorSurface"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        app:navigationIcon="@drawable/ic_arrow_back" />
+
+    <!-- Tool row -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/tool_group"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_select"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_select"
+                    android:tooltipText="@string/tool_select"
+                    app:icon="@drawable/ic_select" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_pen"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_pen"
+                    android:tooltipText="@string/tool_pen"
+                    app:icon="@drawable/ic_edit" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_highlighter"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_highlighter"
+                    android:tooltipText="@string/tool_highlighter"
+                    app:icon="@drawable/ic_highlighter" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_eraser"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_eraser"
+                    android:tooltipText="@string/tool_eraser"
+                    app:icon="@drawable/ic_eraser" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_text"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_text"
+                    android:tooltipText="@string/tool_text"
+                    app:icon="@drawable/ic_text" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tool_image"
+                style="@style/Widget.Material3.Button.TonalButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="@string/insert_image"
+                app:icon="@drawable/ic_image" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- Color + size options for the current tool -->
+    <LinearLayout
+        android:id="@+id/options_bar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="8dp">
+
+        <HorizontalScrollView
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_weight="0"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/swatches"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/size_slider"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:contentDescription="@string/size"
+            android:stepSize="1"
+            android:value="3"
+            android:valueFrom="1"
+            android:valueTo="20"
+            app:labelBehavior="floating" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="?attr/colorOutlineVariant" />
+
+    <com.inknotes.app.canvas.NoteCanvasView
+        android:id="@+id/canvas"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+</LinearLayout>

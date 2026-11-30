@@ -1,0 +1,19 @@
+<resources>
+    <style name="Theme.InkNotes" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#1E60D6</item>
+        <item name="colorSecondaryContainer">#D6E3FF</item>
+        <item name="colorOnSecondaryContainer">#001A41</item>
+    </style>
+
+    <style name="ToolButton" parent="Widget.Material3.Button.OutlinedButton.Icon">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+</resources>

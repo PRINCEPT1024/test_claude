@@ -1,0 +1,475 @@
+package com.inknotes.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.Bundle
+import android.util.LruCache
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
+import com.google.android.material.snackbar.Snackbar
+import com.inknotes.app.R
+import com.inknotes.app.canvas.BitmapProvider
+import com.inknotes.app.canvas.NoteCanvasView
+import com.inknotes.app.canvas.NoteRenderer
+import com.inknotes.app.canvas.Tool
+import com.inknotes.app.data.NoteRepository
+import com.inknotes.app.model.NoteDocument
+import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.newId
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
+
+    private lateinit var repo: NoteRepository
+    private lateinit var canvasView: NoteCanvasView
+    private lateinit var toolbar: MaterialToolbar
+    private lateinit var optionsBar: View
+    private lateinit var swatchRow: LinearLayout
+    private lateinit var sizeSlider: Slider
+
+    private var doc: NoteDocument? = null
+    private var dirty = false
+    private var autosaveJob: Job? = null
+    private var canUndo = false
+    private var canRedo = false
+
+    private val prefs by lazy { getSharedPreferences("settings", Context.MODE_PRIVATE) }
+
+    // Per-tool settings.
+    private var penColor = PEN_COLORS[0]
+    private var highlighterColor = HIGHLIGHTER_COLORS[0]
+    private var textColor = PEN_COLORS[0]
+    private var penWidth = 3f
+    private var highlighterWidth = 22f
+    private var eraserRadius = 12f
+    private var textSize = 22f
+
+    private val bitmapCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 4).toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
+    private val pickImage = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val d = doc ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val imported = withContext(repo.dispatcher) { repo.importImage(d.id, uri) }
+            if (imported == null) {
+                Toast.makeText(this@EditorActivity, R.string.image_import_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            bitmapCache.put(imported.fileName, imported.bitmap)
+            canvasView.addImage(imported.fileName, imported.bitmap.width, imported.bitmap.height)
+            if (prefs.getBoolean(KEY_PIN_HINT_SHOWN, false).not()) {
+                prefs.edit().putBoolean(KEY_PIN_HINT_SHOWN, true).apply()
+                Snackbar.make(canvasView, R.string.hint_pin, Snackbar.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_editor)
+        repo = NoteRepository.get(this)
+
+        val root = findViewById<View>(R.id.root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
+        toolbar = findViewById(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        toolbar.setNavigationOnClickListener { finish() }
+
+        canvasView = findViewById(R.id.canvas)
+        optionsBar = findViewById(R.id.options_bar)
+        swatchRow = findViewById(R.id.swatches)
+        sizeSlider = findViewById(R.id.size_slider)
+
+        canvasView.listener = this
+        canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
+        canvasView.bitmapProvider = BitmapProvider { name -> loadBitmap(name) }
+        applyToolSettings()
+
+        setupToolButtons()
+        sizeSlider.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            when (canvasView.tool) {
+                Tool.PEN -> penWidth = value
+                Tool.HIGHLIGHTER -> highlighterWidth = value
+                Tool.ERASER -> eraserRadius = value
+                Tool.TEXT -> textSize = value
+                Tool.SELECT -> Unit
+            }
+            applyToolSettings()
+        }
+
+        val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
+        lifecycleScope.launch {
+            val loaded = withContext(repo.dispatcher) { noteId?.let { repo.load(it) } }
+            val d = loaded ?: NoteDocument.create(noteId ?: newId()).also { dirty = true }
+            doc = d
+            canvasView.document = d
+            updateTitle()
+            invalidateOptionsMenu()
+        }
+    }
+
+    private fun loadBitmap(fileName: String): Bitmap? {
+        bitmapCache.get(fileName)?.let { return it }
+        val d = doc ?: return null
+        // Synchronous decode; pictures are downscaled on import so this is quick.
+        return repo.decodeImage(d.id, fileName)?.also { bitmapCache.put(fileName, it) }
+    }
+
+    // ------------------------------------------------------------------ tools
+
+    private fun setupToolButtons() {
+        val group = findViewById<MaterialButtonToggleGroup>(R.id.tool_group)
+        group.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            canvasView.tool = when (checkedId) {
+                R.id.tool_select -> Tool.SELECT
+                R.id.tool_pen -> Tool.PEN
+                R.id.tool_highlighter -> Tool.HIGHLIGHTER
+                R.id.tool_eraser -> Tool.ERASER
+                R.id.tool_text -> Tool.TEXT
+                else -> Tool.PEN
+            }
+            refreshOptionsBar()
+        }
+        group.check(R.id.tool_pen)
+        findViewById<MaterialButton>(R.id.tool_image).setOnClickListener { insertImage() }
+        refreshOptionsBar()
+    }
+
+    private fun refreshOptionsBar() {
+        val tool = canvasView.tool
+        optionsBar.isVisible = tool != Tool.SELECT
+        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || tool == Tool.TEXT
+
+        val (from, to, value) = when (tool) {
+            Tool.PEN -> Triple(1f, 20f, penWidth)
+            Tool.HIGHLIGHTER -> Triple(8f, 48f, highlighterWidth)
+            Tool.ERASER -> Triple(4f, 60f, eraserRadius)
+            Tool.TEXT -> Triple(12f, 72f, textSize)
+            Tool.SELECT -> Triple(1f, 20f, penWidth)
+        }
+        sizeSlider.valueFrom = from
+        sizeSlider.valueTo = to
+        sizeSlider.stepSize = 1f
+        sizeSlider.value = value.coerceIn(from, to)
+
+        val colors = if (tool == Tool.HIGHLIGHTER) HIGHLIGHTER_COLORS else PEN_COLORS
+        val current = when (tool) {
+            Tool.HIGHLIGHTER -> highlighterColor
+            Tool.TEXT -> textColor
+            else -> penColor
+        }
+        swatchRow.removeAllViews()
+        val size = resources.getDimensionPixelSize(R.dimen.swatch_size)
+        val margin = resources.getDimensionPixelSize(R.dimen.swatch_margin)
+        for (c in colors) {
+            val v = SwatchView(this, ColorUtils.setAlphaComponent(c, 255), c == current)
+            v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = margin }
+            v.contentDescription = getString(R.string.color_swatch)
+            v.setOnClickListener {
+                when (canvasView.tool) {
+                    Tool.HIGHLIGHTER -> highlighterColor = c
+                    Tool.TEXT -> textColor = c
+                    else -> penColor = c
+                }
+                applyToolSettings()
+                refreshOptionsBar()
+            }
+            swatchRow.addView(v)
+        }
+    }
+
+    private fun applyToolSettings() {
+        canvasView.penColor = penColor
+        canvasView.penWidth = penWidth
+        canvasView.highlighterColor = highlighterColor
+        canvasView.highlighterWidth = highlighterWidth
+        canvasView.eraserRadius = eraserRadius
+    }
+
+    private fun insertImage() {
+        if (doc == null) return
+        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.editor, menu)
+        return true
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
+        menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
+        menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        val bg = doc?.background
+        menu.findItem(
+            when (bg) {
+                PageBackground.PLAIN -> R.id.bg_plain
+                PageBackground.GRID -> R.id.bg_grid
+                PageBackground.DOTS -> R.id.bg_dots
+                else -> R.id.bg_ruled
+            }
+        )?.isChecked = true
+        return super.onPrepareOptionsMenu(menu)
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        when (item.itemId) {
+            R.id.action_undo -> canvasView.undo()
+            R.id.action_redo -> canvasView.redo()
+            R.id.action_rename -> showRenameDialog()
+            R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
+            R.id.action_reset_view -> canvasView.resetView()
+            R.id.bg_plain -> setBackgroundStyle(PageBackground.PLAIN)
+            R.id.bg_ruled -> setBackgroundStyle(PageBackground.RULED)
+            R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
+            R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
+            R.id.action_delete_note -> confirmDeleteNote()
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    private fun setStylusOnly(enabled: Boolean) {
+        canvasView.stylusOnly = enabled
+        prefs.edit().putBoolean(KEY_STYLUS_ONLY, enabled).apply()
+        invalidateOptionsMenu()
+    }
+
+    private fun setBackgroundStyle(bg: PageBackground) {
+        val d = doc ?: return
+        d.background = bg
+        canvasView.invalidateBase()
+        onDocumentChanged()
+        invalidateOptionsMenu()
+    }
+
+    private fun updateTitle() {
+        val d = doc ?: return
+        toolbar.title = d.title.ifBlank { getString(R.string.untitled) }
+    }
+
+    private fun showRenameDialog() {
+        val d = doc ?: return
+        val input = EditText(this).apply {
+            setText(d.title)
+            setSelection(text.length)
+            hint = getString(R.string.untitled)
+            isSingleLine = true
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.rename)
+            .setView(padded(input))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                d.title = input.text.toString().trim()
+                updateTitle()
+                onDocumentChanged()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmDeleteNote() {
+        val d = doc ?: return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.delete_note_q)
+            .setMessage(R.string.delete_note_msg)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                doc = null
+                dirty = false
+                repo.appScope.launch { repo.delete(d.id) }
+                finish()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun padded(v: View): View {
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        return FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    // ------------------------------------------------------------------ canvas callbacks
+
+    override fun onTextRequested(existing: TextItem?, pageX: Float, pageY: Float) {
+        val input = EditText(this).apply {
+            setText(existing?.text.orEmpty())
+            setSelection(text.length)
+            hint = getString(R.string.text_hint)
+            minLines = 3
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(if (existing == null) R.string.add_text else R.string.edit_text)
+            .setView(padded(input))
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                canvasView.commitText(existing, input.text.toString(), pageX, pageY, textColor, textSize)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        if (existing != null) {
+            builder.setNeutralButton(R.string.delete) { _, _ ->
+                canvasView.commitText(existing, "", pageX, pageY, textColor, textSize)
+            }
+        }
+        val dialog = builder.create()
+        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
+        input.requestFocus()
+    }
+
+    override fun onDocumentChanged() {
+        dirty = true
+        autosaveJob?.cancel()
+        autosaveJob = lifecycleScope.launch {
+            delay(AUTOSAVE_DELAY_MS)
+            save()
+        }
+    }
+
+    override fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean) {
+        if (this.canUndo != canUndo || this.canRedo != canRedo) {
+            this.canUndo = canUndo
+            this.canRedo = canRedo
+            invalidateOptionsMenu()
+        }
+    }
+
+    override fun onStylusDetected() {
+        if (canvasView.stylusOnly || prefs.getBoolean(KEY_STYLUS_PROMPTED, false)) return
+        prefs.edit().putBoolean(KEY_STYLUS_PROMPTED, true).apply()
+        setStylusOnly(true)
+        Snackbar.make(canvasView, R.string.stylus_detected, Snackbar.LENGTH_LONG)
+            .setAction(R.string.undo_short) { setStylusOnly(false) }
+            .show()
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    override fun onPause() {
+        super.onPause()
+        autosaveJob?.cancel()
+        save()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            doc?.let { d ->
+                val copy = d.snapshotCopy()
+                repo.appScope.launch {
+                    if (copy.isEmpty && copy.title.isBlank()) repo.delete(copy.id) // don't keep empty notes
+                    else repo.deleteUnusedImages(copy)
+                }
+            }
+        }
+    }
+
+    /** Snapshot on the main thread, write on the IO thread. */
+    private fun save() {
+        val d = doc ?: return
+        if (!dirty) return
+        dirty = false
+        d.updatedAt = System.currentTimeMillis()
+        val copy = d.snapshotCopy()
+        if (copy.isEmpty && copy.title.isBlank()) return
+        val thumb = runCatching {
+            NoteRenderer().renderThumbnail(copy, canvasView.bitmapProvider, THUMB_W, THUMB_H)
+        }.getOrNull()
+        repo.appScope.launch {
+            repo.save(copy, thumb)
+            thumb?.recycle()
+        }
+    }
+
+    /** A round color chip. */
+    private class SwatchView(context: Context, private val color: Int, private val selected: Boolean) : View(context) {
+        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@SwatchView.color }
+        private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 3f * context.resources.displayMetrics.density
+            this.color = Color.rgb(0x1E, 0x88, 0xE5)
+        }
+        private val outline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 1f * context.resources.displayMetrics.density
+            this.color = Color.argb(60, 0, 0, 0)
+        }
+
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(width, height) / 2f
+            canvas.drawCircle(cx, cy, r * 0.62f, fill)
+            canvas.drawCircle(cx, cy, r * 0.62f, outline)
+            if (selected) canvas.drawCircle(cx, cy, r * 0.88f, ring)
+        }
+    }
+
+    companion object {
+        const val EXTRA_NOTE_ID = "note_id"
+        private const val KEY_STYLUS_ONLY = "stylus_only"
+        private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
+        private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
+        private const val AUTOSAVE_DELAY_MS = 1500L
+        private const val THUMB_W = 480
+        private const val THUMB_H = 360
+
+        val PEN_COLORS = intArrayOf(
+            Color.rgb(0x21, 0x21, 0x21), Color.rgb(0x1E, 0x60, 0xD6), Color.rgb(0xE5, 0x39, 0x35),
+            Color.rgb(0x2E, 0x9D, 0x4F), Color.rgb(0xF5, 0x7C, 0x00), Color.rgb(0x8E, 0x24, 0xAA),
+            Color.rgb(0x6D, 0x4C, 0x41), Color.rgb(0x9E, 0x9E, 0x9E),
+        )
+        val HIGHLIGHTER_COLORS = intArrayOf(
+            Color.argb(0x66, 0xFF, 0xEB, 0x3B), Color.argb(0x66, 0x76, 0xFF, 0x03),
+            Color.argb(0x66, 0x40, 0xC4, 0xFF), Color.argb(0x66, 0xFF, 0x40, 0x81),
+            Color.argb(0x66, 0xFF, 0x91, 0x00),
+        )
+
+        fun intent(context: Context, noteId: String?) =
+            Intent(context, EditorActivity::class.java).putExtra(EXTRA_NOTE_ID, noteId)
+    }
+}

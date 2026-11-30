@@ -1,0 +1,284 @@
+package com.inknotes.app.canvas
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.inknotes.app.model.ImageItem
+import com.inknotes.app.model.NoteDocument
+import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.Stroke
+import com.inknotes.app.model.StrokeTool
+import com.inknotes.app.model.TextItem
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+/** Supplies decoded bitmaps for image items, keyed by file name. */
+fun interface BitmapProvider {
+    fun bitmapFor(fileName: String): Bitmap?
+}
+
+/**
+ * Draws note content in page coordinates. The caller sets up the page->screen transform.
+ *
+ * Layer order (bottom to top):
+ *   paper -> pinned pictures (+ ink written on them) -> text -> free ink -> unpinned pictures (+ their ink)
+ *
+ * Unpinned pictures float above everything so they can be grabbed and arranged; once pinned
+ * they sink into the page and can be written over.
+ *
+ * Not thread-safe: use one instance per thread.
+ */
+class NoteRenderer {
+
+    val paperColor = Color.rgb(0xFD, 0xFC, 0xF8)
+    private val lineColor = Color.rgb(0xC9, 0xD6, 0xE8)
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.LTGRAY }
+    private val linePaint = Paint().apply { color = lineColor; strokeWidth = 0f }
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val tmpRect = RectF()
+
+    private class CachedLayout(val text: String, val width: Int, val size: Float, val color: Int, val layout: StaticLayout)
+    private val layoutCache = HashMap<String, CachedLayout>()
+
+    // ---------------------------------------------------------------- paper
+
+    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF) {
+        canvas.drawColor(paperColor)
+        val spacing = LINE_SPACING
+        when (style) {
+            PageBackground.PLAIN -> Unit
+            PageBackground.RULED -> {
+                var y = floor(visible.top / spacing) * spacing
+                while (y <= visible.bottom) {
+                    canvas.drawLine(visible.left, y, visible.right, y, linePaint)
+                    y += spacing
+                }
+            }
+            PageBackground.GRID -> {
+                var y = floor(visible.top / spacing) * spacing
+                while (y <= visible.bottom) {
+                    canvas.drawLine(visible.left, y, visible.right, y, linePaint); y += spacing
+                }
+                var x = floor(visible.left / spacing) * spacing
+                while (x <= visible.right) {
+                    canvas.drawLine(x, visible.top, x, visible.bottom, linePaint); x += spacing
+                }
+            }
+            PageBackground.DOTS -> {
+                linePaint.style = Paint.Style.FILL
+                val r = 1.6f
+                val cols = ceil((visible.width()) / spacing).toInt() + 1
+                val rows = ceil((visible.height()) / spacing).toInt() + 1
+                if (cols * rows < 40_000) {
+                    var y = floor(visible.top / spacing) * spacing
+                    while (y <= visible.bottom) {
+                        var x = floor(visible.left / spacing) * spacing
+                        while (x <= visible.right) {
+                            canvas.drawCircle(x, y, r, linePaint); x += spacing
+                        }
+                        y += spacing
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- layers
+
+    /** Everything that is "stuck" to the page. */
+    fun drawPageLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider, visible: RectF) {
+        drawPaper(canvas, doc.background, visible)
+        for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (t in doc.texts) drawText(canvas, t)
+        for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
+    }
+
+    /** Unpinned pictures, which float above the page. */
+    fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
+        for (img in doc.images) if (!img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+    }
+
+    fun drawImageWithInk(canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider) {
+        tmpRect.set(img.x, img.y, img.x + img.width, img.y + img.height)
+        val bmp = bitmaps.bitmapFor(img.fileName)
+        if (bmp != null) canvas.drawBitmap(bmp, null, tmpRect, imagePaint)
+        else canvas.drawRect(tmpRect, placeholderPaint)
+
+        var saved = false
+        for (s in doc.strokes) {
+            if (s.anchorId != img.id) continue
+            if (!saved) {
+                canvas.save()
+                canvas.clipRect(tmpRect)
+                canvas.translate(img.x, img.y)
+                canvas.scale(img.width, img.width)
+                saved = true
+            }
+            drawStroke(canvas, s)
+        }
+        if (saved) canvas.restore()
+    }
+
+    // ---------------------------------------------------------------- ink
+
+    fun drawStroke(canvas: Canvas, s: Stroke) {
+        val path = if (s.pointCount >= 2 && (s.tool == StrokeTool.HIGHLIGHTER || s.uniformPressure)) {
+            (s.renderCache as? Path) ?: buildSmoothPath(s.points, s.pointCount).also { s.renderCache = it }
+        } else null
+        drawInk(canvas, s.tool, s.color, s.width, s.points, s.pointCount, path)
+    }
+
+    /**
+     * Draws a stroke from raw packed points. If [path] is given it is used for a constant-width
+     * stroke; otherwise pen strokes are drawn segment by segment with pressure-based width.
+     */
+    fun drawInk(
+        canvas: Canvas, tool: StrokeTool, color: Int, width: Float,
+        pts: FloatArray, n: Int, path: Path? = null,
+    ) {
+        if (n <= 0) return
+        strokePaint.color = color
+        if (n == 1) {
+            strokePaint.style = Paint.Style.FILL
+            canvas.drawCircle(pts[0], pts[1], width * widthFactor(tool, pts[2]) / 2f, strokePaint)
+            strokePaint.style = Paint.Style.STROKE
+            return
+        }
+        val uniform = tool == StrokeTool.HIGHLIGHTER || isUniform(pts, n)
+        if (uniform) {
+            strokePaint.strokeWidth = width * widthFactor(tool, pts[2])
+            canvas.drawPath(path ?: buildSmoothPath(pts, n), strokePaint)
+        } else {
+            for (i in 1 until n) {
+                val a = (i - 1) * 3
+                val b = i * 3
+                strokePaint.strokeWidth = width * widthFactor(tool, (pts[a + 2] + pts[b + 2]) * 0.5f)
+                canvas.drawLine(pts[a], pts[a + 1], pts[b], pts[b + 1], strokePaint)
+            }
+        }
+    }
+
+    private fun isUniform(pts: FloatArray, n: Int): Boolean {
+        val p0 = pts[2]
+        for (i in 1 until n) if (kotlin.math.abs(pts[i * 3 + 2] - p0) > 0.02f) return false
+        return true
+    }
+
+    private fun widthFactor(tool: StrokeTool, pressure: Float): Float =
+        if (tool == StrokeTool.HIGHLIGHTER) 1f else 0.35f + 0.65f * pressure.coerceIn(0f, 1f)
+
+    /** Quadratic smoothing through segment midpoints. */
+    private fun buildSmoothPath(pts: FloatArray, n: Int): Path {
+        val path = Path()
+        path.moveTo(pts[0], pts[1])
+        if (n == 2) {
+            path.lineTo(pts[3], pts[4]); return path
+        }
+        for (i in 1 until n - 1) {
+            val x = pts[i * 3]
+            val y = pts[i * 3 + 1]
+            val nx = pts[(i + 1) * 3]
+            val ny = pts[(i + 1) * 3 + 1]
+            path.quadTo(x, y, (x + nx) / 2f, (y + ny) / 2f)
+        }
+        path.lineTo(pts[(n - 1) * 3], pts[(n - 1) * 3 + 1])
+        return path
+    }
+
+    // ---------------------------------------------------------------- text
+
+    fun textLayout(t: TextItem): StaticLayout {
+        val w = max(1, t.width.toInt())
+        layoutCache[t.id]?.let {
+            if (it.text == t.text && it.width == w && it.size == t.size && it.color == t.color) return it.layout
+        }
+        textPaint.textSize = t.size
+        textPaint.color = t.color
+        val layout = StaticLayout.Builder.obtain(t.text, 0, t.text.length, TextPaint(textPaint), w)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .build()
+        layoutCache[t.id] = CachedLayout(t.text, w, t.size, t.color, layout)
+        return layout
+    }
+
+    fun textBounds(t: TextItem, out: RectF): RectF {
+        val l = textLayout(t)
+        out.set(t.x, t.y, t.x + t.width, t.y + max(l.height.toFloat(), t.size))
+        return out
+    }
+
+    fun drawText(canvas: Canvas, t: TextItem) {
+        val layout = textLayout(t)
+        canvas.save()
+        canvas.translate(t.x, t.y)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    /** Natural (unwrapped) width for a new text box, capped to a sensible maximum. */
+    fun preferredTextWidth(text: String, size: Float): Float {
+        textPaint.textSize = size
+        val widest = text.split('\n').maxOfOrNull { textPaint.measureText(it) } ?: 0f
+        return min(max(widest + size * 0.5f, size * 2f), MAX_TEXT_WIDTH)
+    }
+
+    // ---------------------------------------------------------------- bounds & thumbnails
+
+    fun contentBounds(doc: NoteDocument): RectF? {
+        var r: RectF? = null
+        fun add(l: Float, t: Float, rt: Float, b: Float) {
+            if (r == null) r = RectF(l, t, rt, b) else r!!.union(l, t, rt, b)
+        }
+        for (img in doc.images) add(img.x, img.y, img.x + img.width, img.y + img.height)
+        for (t in doc.texts) { textBounds(t, tmpRect); add(tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom) }
+        for (s in doc.strokes) {
+            if (s.anchorId != null) continue
+            val b = s.bounds
+            val h = s.width / 2f
+            add(b[0] - h, b[1] - h, b[2] + h, b[3] + h)
+        }
+        return r
+    }
+
+    fun renderThumbnail(doc: NoteDocument, bitmaps: BitmapProvider, outW: Int, outH: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val content = contentBounds(doc)
+        // Show at least a reasonable slice of page so a tiny doodle isn't blown up.
+        val minW = 600f
+        val area = RectF(content ?: RectF(0f, 0f, minW, minW * outH / outW))
+        area.inset(-24f, -24f)
+        if (area.width() < minW) area.inset(-(minW - area.width()) / 2f, 0f)
+        val s = min(outW / area.width(), outH / area.height())
+        val visible = RectF(
+            area.centerX() - outW / s / 2f, area.centerY() - outH / s / 2f,
+            area.centerX() + outW / s / 2f, area.centerY() + outH / s / 2f,
+        )
+        canvas.scale(s, s)
+        canvas.translate(-visible.left, -visible.top)
+        drawPageLayer(canvas, doc, bitmaps, visible)
+        drawFloatingLayer(canvas, doc, bitmaps)
+        return bmp
+    }
+
+    companion object {
+        const val LINE_SPACING = 32f
+        const val MAX_TEXT_WIDTH = 720f
+    }
+}

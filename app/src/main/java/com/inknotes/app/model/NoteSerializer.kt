@@ -1,0 +1,145 @@
+package com.inknotes.app.model
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+
+/** JSON (de)serialisation. Stroke points are stored as base64 little-endian float32 for compactness. */
+object NoteSerializer {
+    private const val VERSION = 1
+
+    fun toJson(doc: NoteDocument): String {
+        val root = JSONObject()
+        root.put("version", VERSION)
+        root.put("id", doc.id)
+        root.put("title", doc.title)
+        root.put("createdAt", doc.createdAt)
+        root.put("updatedAt", doc.updatedAt)
+        root.put("background", doc.background.name)
+
+        val images = JSONArray()
+        for (img in doc.images) {
+            images.put(
+                JSONObject()
+                    .put("id", img.id)
+                    .put("file", img.fileName)
+                    .put("x", img.x.toDouble())
+                    .put("y", img.y.toDouble())
+                    .put("w", img.width.toDouble())
+                    .put("h", img.height.toDouble())
+                    .put("pinned", img.pinned)
+            )
+        }
+        root.put("images", images)
+
+        val texts = JSONArray()
+        for (t in doc.texts) {
+            texts.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("x", t.x.toDouble())
+                    .put("y", t.y.toDouble())
+                    .put("w", t.width.toDouble())
+                    .put("text", t.text)
+                    .put("color", t.color)
+                    .put("size", t.size.toDouble())
+            )
+        }
+        root.put("texts", texts)
+
+        val strokes = JSONArray()
+        for (s in doc.strokes) {
+            val o = JSONObject()
+                .put("id", s.id)
+                .put("tool", s.tool.name)
+                .put("color", s.color)
+                .put("width", s.width.toDouble())
+                .put("pts", encodeFloats(s.points))
+            if (s.anchorId != null) o.put("anchor", s.anchorId)
+            strokes.put(o)
+        }
+        root.put("strokes", strokes)
+        return root.toString()
+    }
+
+    fun fromJson(json: String): NoteDocument {
+        val root = JSONObject(json)
+        val doc = NoteDocument(
+            id = root.getString("id"),
+            title = root.optString("title", ""),
+            createdAt = root.optLong("createdAt", System.currentTimeMillis()),
+            updatedAt = root.optLong("updatedAt", System.currentTimeMillis()),
+            background = runCatching { PageBackground.valueOf(root.optString("background")) }
+                .getOrDefault(PageBackground.RULED),
+        )
+        root.optJSONArray("images")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                doc.images += ImageItem(
+                    id = o.getString("id"),
+                    fileName = o.getString("file"),
+                    x = o.getDouble("x").toFloat(),
+                    y = o.getDouble("y").toFloat(),
+                    width = o.getDouble("w").toFloat(),
+                    height = o.getDouble("h").toFloat(),
+                    pinned = o.optBoolean("pinned", false),
+                )
+            }
+        }
+        root.optJSONArray("texts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                doc.texts += TextItem(
+                    id = o.getString("id"),
+                    x = o.getDouble("x").toFloat(),
+                    y = o.getDouble("y").toFloat(),
+                    width = o.getDouble("w").toFloat(),
+                    text = o.getString("text"),
+                    color = o.getInt("color"),
+                    size = o.getDouble("size").toFloat(),
+                )
+            }
+        }
+        root.optJSONArray("strokes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val anchor = if (o.has("anchor")) o.getString("anchor") else null
+                doc.strokes += Stroke(
+                    id = o.getString("id"),
+                    tool = runCatching { StrokeTool.valueOf(o.getString("tool")) }.getOrDefault(StrokeTool.PEN),
+                    color = o.getInt("color"),
+                    width = o.getDouble("width").toFloat(),
+                    points = decodeFloats(o.getString("pts")),
+                    anchorId = anchor,
+                )
+            }
+        }
+        // Drop ink anchored to images that no longer exist.
+        val imageIds = doc.images.map { it.id }.toSet()
+        doc.strokes.removeAll { it.anchorId != null && it.anchorId !in imageIds }
+        return doc
+    }
+
+    fun metaJson(doc: NoteDocument): String = JSONObject()
+        .put("id", doc.id)
+        .put("title", doc.title)
+        .put("createdAt", doc.createdAt)
+        .put("updatedAt", doc.updatedAt)
+        .toString()
+
+    fun encodeFloats(values: FloatArray): String {
+        val buf = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.asFloatBuffer().put(values)
+        return Base64.getEncoder().encodeToString(buf.array())
+    }
+
+    fun decodeFloats(text: String): FloatArray {
+        val bytes = Base64.getDecoder().decode(text)
+        val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val out = FloatArray(fb.remaining())
+        fb.get(out)
+        return out
+    }
+}

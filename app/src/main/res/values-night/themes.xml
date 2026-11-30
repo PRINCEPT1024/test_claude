@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.InkNotes" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#AAC7FF</item>
+        <item name="colorSecondaryContainer">#2A4678</item>
+        <item name="colorOnSecondaryContainer">#D6E3FF</item>
+    </style>
+</resources>

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:id="@+id/action_undo"
+        android:icon="@drawable/ic_undo"
+        android:title="@string/undo"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_redo"
+        android:icon="@drawable/ic_redo"
+        android:title="@string/redo"
+        app:showAsAction="always" />
+
+    <item
+        android:id="@+id/action_rename"
+        android:title="@string/rename"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_stylus_only"
+        android:checkable="true"
+        android:title="@string/stylus_only"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_page_style"
+        android:title="@string/page_style"
+        app:showAsAction="never">
+        <menu>
+            <group android:checkableBehavior="single">
+                <item android:id="@+id/bg_plain" android:title="@string/bg_plain" />
+                <item android:id="@+id/bg_ruled" android:title="@string/bg_ruled" />
+                <item android:id="@+id/bg_grid" android:title="@string/bg_grid" />
+                <item android:id="@+id/bg_dots" android:title="@string/bg_dots" />
+            </group>
+        </menu>
+    </item>
+
+    <item
+        android:id="@+id/action_reset_view"
+        android:title="@string/reset_view"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_delete_note"
+        android:title="@string/delete_note"
+        app:showAsAction="never" />
+</menu>
