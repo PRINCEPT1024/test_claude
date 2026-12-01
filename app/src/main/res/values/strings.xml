@@ -36,4 +36,17 @@
     <string name="image_import_failed">Couldn’t open that picture</string>
     <string name="hint_pin">Drag to move, drag the corner to resize. Tap 📌 to pin it so you can write on it.</string>
     <string name="stylus_detected">Stylus detected: fingers now pan and zoom, the stylus writes.</string>
+
+    <string name="export_pdf">Export as PDF</string>
+    <string name="pdf_export_failed">Couldn’t export the PDF</string>
+    <plurals name="pdf_exported">
+        <item quantity="one">PDF exported (%d page)</item>
+        <item quantity="other">PDF exported (%d pages)</item>
+    </plurals>
+    <string name="page_layout">Page layout</string>
+    <string name="layout_infinite">Infinite canvas</string>
+    <string name="layout_a4_portrait">A4 portrait</string>
+    <string name="layout_a4_landscape">A4 landscape</string>
+    <string name="layout_letter_portrait">Letter portrait</string>
+    <string name="layout_letter_landscape">Letter landscape</string>
 </resources>

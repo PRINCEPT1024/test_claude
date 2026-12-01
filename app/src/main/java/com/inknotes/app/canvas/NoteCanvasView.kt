@@ -18,6 +18,7 @@ import com.inknotes.app.R
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
+import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
@@ -52,6 +53,7 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onDocumentChanged()
         fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean)
         fun onStylusDetected()
+        fun onLayoutChanged(layout: PageLayout) {}
     }
 
     var listener: Listener? = null
@@ -63,8 +65,15 @@ class NoteCanvasView @JvmOverloads constructor(
             selectedId = null
             undoStack.clear(); redoStack.clear()
             notifyHistory()
-            invalidateBase()
+            updatePageCount()
+            pendingFit = true
+            if (width > 0) resetView() else invalidateBase()
         }
+
+    /** Sheets shown in page mode: every sheet with content plus one blank one to continue on. */
+    var pageCount = 1
+        private set
+    private var pendingFit = true
 
     var tool: Tool = Tool.PEN
         set(value) {
@@ -94,9 +103,39 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun toScreenX(px: Float) = px * scale + tx
     private fun toScreenY(py: Float) = py * scale + ty
 
+    /** Infinite canvas: 100% at the origin. Page mode: fit the sheet width to the screen. */
     fun resetView() {
-        scale = density; tx = 0f; ty = 0f
+        val layout = document?.layout
+        if (layout != null && layout.isPaged && width > 0) {
+            val margin = 16f * density
+            scale = ((width - 2 * margin) / layout.width).coerceIn(minScale, maxScale)
+            tx = (width - layout.width * scale) / 2f
+            ty = margin
+        } else {
+            scale = density; tx = 0f; ty = 0f
+        }
+        pendingFit = false
         invalidateBase()
+    }
+
+    /** Page mode: keep the sheets on screen (centred horizontally when narrower than the view). */
+    private fun clampTransform() {
+        val layout = document?.layout ?: return
+        if (!layout.isPaged || width == 0) return
+        val margin = 16f * density
+        val contentW = layout.width * scale
+        val contentH = (layout.pageTop(pageCount - 1) + layout.height + LayoutGapForLabel) * scale
+        tx = if (contentW + 2 * margin <= width) (width - contentW) / 2f
+        else tx.coerceIn(width - contentW - margin, margin)
+        ty = if (contentH + 2 * margin <= height) margin
+        else ty.coerceIn(height - contentH - margin, margin)
+    }
+
+    private fun updatePageCount() {
+        val d = document ?: return
+        pageCount = if (d.layout.isPaged) {
+            if (d.isEmpty) 1 else renderer.contentPageCount(d) + 1
+        } else 1
     }
 
     /** Page-space centre of what is currently on screen. */
@@ -146,14 +185,19 @@ class NoteCanvasView @JvmOverloads constructor(
     /** Id of the selected unpinned image or text box. */
     private var selectedId: String? = null
 
-    private class Snapshot(val strokes: List<Stroke>, val images: List<ImageItem>, val texts: List<TextItem>)
+    private class Snapshot(
+        val strokes: List<Stroke>,
+        val images: List<ImageItem>,
+        val texts: List<TextItem>,
+        val layout: PageLayout,
+    )
 
     private val undoStack = ArrayDeque<Snapshot>()
     private val redoStack = ArrayDeque<Snapshot>()
 
     private fun snapshot(): Snapshot {
         val d = document!!
-        return Snapshot(d.strokes.toList(), d.images.map { it.copy() }, d.texts.map { it.copy() })
+        return Snapshot(d.strokes.toList(), d.images.map { it.copy() }, d.texts.map { it.copy() }, d.layout)
     }
 
     private fun pushUndo(s: Snapshot = snapshot()) {
@@ -168,7 +212,16 @@ class NoteCanvasView @JvmOverloads constructor(
         d.strokes.clear(); d.strokes.addAll(s.strokes)
         d.images.clear(); s.images.mapTo(d.images) { it.copy() }
         d.texts.clear(); s.texts.mapTo(d.texts) { it.copy() }
+        val layoutChanged = d.layout != s.layout
+        d.layout = s.layout
         if (d.image(selectedId)?.pinned != false && d.text(selectedId) == null) selectedId = null
+        updatePageCount()
+        if (layoutChanged) {
+            resetView()
+            listener?.onLayoutChanged(d.layout)
+        } else {
+            clampTransform()
+        }
         invalidateBase()
         notifyHistory()
         listener?.onDocumentChanged()
@@ -194,7 +247,12 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun notifyHistory() = listener?.onHistoryChanged(canUndo(), canRedo())
 
     private fun changed(rebuildBase: Boolean = true) {
-        if (rebuildBase) invalidateBase() else invalidate()
+        val before = pageCount
+        updatePageCount()
+        if (pageCount != before) {
+            clampTransform()
+            invalidateBase()
+        } else if (rebuildBase) invalidateBase() else invalidate()
         listener?.onDocumentChanged()
     }
 
@@ -209,9 +267,24 @@ class NoteCanvasView @JvmOverloads constructor(
     fun addImage(fileName: String, pixelWidth: Int, pixelHeight: Int) {
         val d = document ?: return
         pushUndo()
-        val (cx, cy) = viewportCenter()
-        val w = min(viewportPageWidth() * 0.6f, max(pixelWidth / density, 120f))
-        val h = w * pixelHeight / max(1, pixelWidth)
+        var (cx, cy) = viewportCenter()
+        var w = min(viewportPageWidth() * 0.6f, max(pixelWidth / density, 120f))
+        val layout = d.layout
+        if (layout.isPaged) {
+            w = min(w, layout.width - 2 * PageLayout.PAGE_MARGIN)
+            val page = layout.pageIndexAt(cy).coerceIn(0, pageCount - 1)
+            cx = cx.coerceIn(w / 2f, layout.width - w / 2f)
+            cy = cy.coerceIn(layout.pageTop(page) + PageLayout.PAGE_MARGIN, layout.pageTop(page) + layout.height)
+        }
+        var h = w * pixelHeight / max(1, pixelWidth)
+        if (layout.isPaged && h > layout.height - 2 * PageLayout.PAGE_MARGIN) {
+            h = layout.height - 2 * PageLayout.PAGE_MARGIN
+            w = h * max(1, pixelWidth) / max(1, pixelHeight)
+        }
+        if (layout.isPaged) {
+            val page = layout.pageIndexAt(cy).coerceIn(0, pageCount - 1)
+            cy = cy.coerceIn(layout.pageTop(page) + h / 2f, layout.pageTop(page) + layout.height - h / 2f)
+        }
         val img = ImageItem(newId(), fileName, cx - w / 2f, cy - h / 2f, w, h, pinned = false)
         d.images += img
         selectedId = img.id
@@ -254,6 +327,30 @@ class NoteCanvasView @JvmOverloads constructor(
         changed()
     }
 
+    /**
+     * Switch between the infinite canvas and fixed-size sheets. When moving into page mode,
+     * content that sits outside the sheet column is shifted so it starts on the first sheet.
+     * Undoable.
+     */
+    fun setPageLayout(layout: PageLayout) {
+        val d = document ?: return
+        if (d.layout == layout) return
+        cancelGesture()
+        pushUndo()
+        if (layout.isPaged) {
+            renderer.contentBounds(d)?.let { b ->
+                val fits = b.left >= 0f && b.top >= 0f && b.right <= layout.width
+                if (!fits) {
+                    Geometry.translateContent(d, PageLayout.PAGE_MARGIN - b.left, PageLayout.PAGE_MARGIN - b.top)
+                }
+            }
+        }
+        d.layout = layout
+        updatePageCount()
+        resetView()
+        listener?.onDocumentChanged()
+    }
+
     private fun setPinned(img: ImageItem, pinned: Boolean) {
         pushUndo()
         img.pinned = pinned
@@ -273,6 +370,7 @@ class NoteCanvasView @JvmOverloads constructor(
         baseBitmap = if (w > 0 && h > 0) Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) else null
         baseCanvas = baseBitmap?.let { Canvas(it) }
         baseValid = false
+        if (pendingFit && document != null) resetView() else clampTransform()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -311,7 +409,7 @@ class NoteCanvasView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(tx, ty)
         canvas.scale(scale, scale)
-        renderer.drawPageLayer(canvas, d, bitmapProvider, visibleRect)
+        renderer.drawPageLayer(canvas, d, bitmapProvider, visibleRect, pageCount)
         canvas.restore()
     }
 
@@ -324,7 +422,17 @@ class NoteCanvasView @JvmOverloads constructor(
         c.save()
         c.translate(tx, ty)
         c.scale(scale, scale)
-        renderer.drawStroke(c, s)
+        val layout = document?.layout
+        if (layout != null && layout.isPaged) {
+            renderer.forEachVisiblePage(layout, pageCount, visibleRect) { _, page ->
+                c.save()
+                c.clipRect(page)
+                renderer.drawStroke(c, s)
+                c.restore()
+            }
+        } else {
+            renderer.drawStroke(c, s)
+        }
         c.restore()
     }
 
@@ -519,6 +627,11 @@ class NoteCanvasView @JvmOverloads constructor(
             return
         }
 
+        if (!d.layout.isOnPage(px, py) && !stylusErases && tool != Tool.ERASER) {
+            gesture = Gesture.PAN
+            return
+        }
+
         when {
             stylusErases || tool == Tool.ERASER -> {
                 gesture = Gesture.ERASE
@@ -706,6 +819,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 liveTransform = true
                 tx += x - lastX
                 ty += y - lastY
+                clampTransform()
                 invalidate()
             }
             Gesture.SELECT_TAP, Gesture.TEXT_TAP -> {
@@ -714,6 +828,7 @@ class NoteCanvasView @JvmOverloads constructor(
                     liveTransform = true
                     tx += x - lastX
                     ty += y - lastY
+                    clampTransform()
                     invalidate()
                 }
             }
@@ -723,6 +838,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 zoomAround(f[0], f[1], factor)
                 tx += f[0] - lastFocusX
                 ty += f[1] - lastFocusY
+                clampTransform()
                 lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]
                 invalidate()
             }
@@ -904,5 +1020,7 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val MAX_UNDO = 100
         const val MIN_IMAGE_SIZE = 40f
         const val MAX_IMAGE_SIZE = 6000f
+        /** Room below the last sheet for its page number. */
+        private const val LayoutGapForLabel = 40f
     }
 }

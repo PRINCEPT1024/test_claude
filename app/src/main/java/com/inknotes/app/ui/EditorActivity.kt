@@ -35,9 +35,12 @@ import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.NoteDocument
+import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.newId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -91,6 +94,23 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
     }
 
+    private val exportPdf = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val d = doc ?: return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
+        val copy = d.snapshotCopy()
+        val bitmaps = canvasView.bitmapProvider
+        lifecycleScope.launch {
+            val pages = withContext(Dispatchers.IO) {
+                runCatching {
+                    contentResolver.openOutputStream(uri)?.use { PdfExporter.export(copy, bitmaps, it) }
+                }.getOrNull()
+            }
+            val msg = if (pages != null) resources.getQuantityString(R.plurals.pdf_exported, pages, pages)
+            else getString(R.string.pdf_export_failed)
+            Snackbar.make(canvasView, msg, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_editor)
@@ -134,7 +154,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
         lifecycleScope.launch {
             val loaded = withContext(repo.dispatcher) { noteId?.let { repo.load(it) } }
-            val d = loaded ?: NoteDocument.create(noteId ?: newId()).also { dirty = true }
+            val d = loaded ?: NoteDocument.create(noteId ?: newId(), layout = defaultLayout()).also { dirty = true }
             doc = d
             canvasView.document = d
             updateTitle()
@@ -237,6 +257,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        menu.findItem(layoutMenuId(doc?.layout ?: PageLayout.INFINITE))?.isChecked = true
         val bg = doc?.background
         menu.findItem(
             when (bg) {
@@ -261,9 +282,47 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
             R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
             R.id.action_delete_note -> confirmDeleteNote()
+            R.id.action_export_pdf -> startPdfExport()
+            R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
+            R.id.layout_a4_portrait -> changeLayout(PageLayout.A4_PORTRAIT)
+            R.id.layout_a4_landscape -> changeLayout(PageLayout.A4_LANDSCAPE)
+            R.id.layout_letter_portrait -> changeLayout(PageLayout.LETTER_PORTRAIT)
+            R.id.layout_letter_landscape -> changeLayout(PageLayout.LETTER_LANDSCAPE)
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    private fun layoutMenuId(layout: PageLayout) = when (layout) {
+        PageLayout.INFINITE -> R.id.layout_infinite
+        PageLayout.A4_PORTRAIT -> R.id.layout_a4_portrait
+        PageLayout.A4_LANDSCAPE -> R.id.layout_a4_landscape
+        PageLayout.LETTER_PORTRAIT -> R.id.layout_letter_portrait
+        PageLayout.LETTER_LANDSCAPE -> R.id.layout_letter_landscape
+    }
+
+    /** New notes start with whichever layout the user picked most recently. */
+    private fun defaultLayout(): PageLayout =
+        runCatching { PageLayout.valueOf(prefs.getString(KEY_DEFAULT_LAYOUT, null) ?: "") }
+            .getOrDefault(PageLayout.INFINITE)
+
+    private fun changeLayout(layout: PageLayout) {
+        val d = doc ?: return
+        if (d.layout == layout) return
+        prefs.edit().putString(KEY_DEFAULT_LAYOUT, layout.name).apply()
+        canvasView.setPageLayout(layout)
+        invalidateOptionsMenu()
+    }
+
+    override fun onLayoutChanged(layout: PageLayout) {
+        invalidateOptionsMenu()
+    }
+
+    private fun startPdfExport() {
+        val d = doc ?: return
+        val base = d.title.ifBlank { getString(R.string.untitled) }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        exportPdf.launch("$base.pdf")
     }
 
     private fun setStylusOnly(enabled: Boolean) {
@@ -454,6 +513,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_STYLUS_ONLY = "stylus_only"
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
+        private const val KEY_DEFAULT_LAYOUT = "default_layout"
         private const val AUTOSAVE_DELAY_MS = 1500L
         private const val THUMB_W = 480
         private const val THUMB_H = 360

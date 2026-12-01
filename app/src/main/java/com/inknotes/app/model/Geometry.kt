@@ -99,6 +99,33 @@ object Geometry {
         return stroke
     }
 
+    fun translated(points: FloatArray, dx: Float, dy: Float): FloatArray {
+        val out = points.copyOf()
+        var i = 0
+        while (i + 1 < out.size) {
+            out[i] += dx
+            out[i + 1] += dy
+            i += 3
+        }
+        return out
+    }
+
+    /**
+     * Move all content by (dx, dy). Ink anchored to pictures moves with its picture, so only
+     * free strokes are rewritten.
+     */
+    fun translateContent(doc: NoteDocument, dx: Float, dy: Float) {
+        if (dx == 0f && dy == 0f) return
+        for (i in doc.strokes.indices) {
+            val s = doc.strokes[i]
+            if (s.anchorId == null) {
+                doc.strokes[i] = Stroke(s.id, s.tool, s.color, s.width, translated(s.points, dx, dy))
+            }
+        }
+        for (img in doc.images) { img.x += dx; img.y += dy }
+        for (t in doc.texts) { t.x += dx; t.y += dy }
+    }
+
     /** Scale an image about a fixed point (fx, fy), keeping its aspect ratio. */
     fun scaleImageAbout(img: ImageItem, factor: Float, fx: Float, fy: Float, minWidth: Float, maxWidth: Float) {
         val newW = (img.width * factor).coerceIn(minWidth, maxWidth)

@@ -9,6 +9,42 @@ enum class StrokeTool { PEN, HIGHLIGHTER }
 enum class PageBackground { PLAIN, RULED, GRID, DOTS }
 
 /**
+ * How the note is laid out. [INFINITE] is an endless canvas; the others are fixed-size
+ * sheets stacked vertically, like a document. Sizes are in page units, where
+ * 96 units = 1 inch (so 1 unit = 0.75 PDF points).
+ */
+enum class PageLayout(val width: Float, val height: Float) {
+    INFINITE(0f, 0f),
+    A4_PORTRAIT(794f, 1123f),
+    A4_LANDSCAPE(1123f, 794f),
+    LETTER_PORTRAIT(816f, 1056f),
+    LETTER_LANDSCAPE(1056f, 816f);
+
+    val isPaged: Boolean get() = this != INFINITE
+
+    /** Distance from one page's top edge to the next one's. */
+    val pitch: Float get() = height + PAGE_GAP
+
+    fun pageTop(index: Int): Float = index * pitch
+
+    /** Page index for a y coordinate (may point into the gap below that page). */
+    fun pageIndexAt(y: Float): Int = if (!isPaged || y < 0f) 0 else (y / pitch).toInt()
+
+    /** Is the point on a sheet (not in a gap, not off the side)? */
+    fun isOnPage(x: Float, y: Float): Boolean {
+        if (!isPaged) return true
+        if (x < 0f || x > width || y < 0f) return false
+        return y - pageTop(pageIndexAt(y)) <= height
+    }
+
+    companion object {
+        const val PAGE_GAP = 40f
+        const val PAGE_MARGIN = 48f
+        const val PT_PER_UNIT = 0.75f
+    }
+}
+
+/**
  * An immutable ink stroke.
  *
  * [points] is packed as x0, y0, p0, x1, y1, p1, ... where p is pen pressure in 0..1.
@@ -84,6 +120,7 @@ class NoteDocument(
     val createdAt: Long,
     var updatedAt: Long,
     var background: PageBackground = PageBackground.RULED,
+    var layout: PageLayout = PageLayout.INFINITE,
     val strokes: MutableList<Stroke> = mutableListOf(),
     val images: MutableList<ImageItem> = mutableListOf(),
     val texts: MutableList<TextItem> = mutableListOf(),
@@ -93,7 +130,7 @@ class NoteDocument(
 
     /** A copy that is safe to hand to a background thread (strokes are immutable). */
     fun snapshotCopy() = NoteDocument(
-        id, title, createdAt, updatedAt, background,
+        id, title, createdAt, updatedAt, background, layout,
         strokes.toMutableList(),
         images.mapTo(mutableListOf()) { it.copy() },
         texts.mapTo(mutableListOf()) { it.copy() },
@@ -102,9 +139,13 @@ class NoteDocument(
     val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty()
 
     companion object {
-        fun create(id: String = newId(), title: String = ""): NoteDocument {
+        fun create(
+            id: String = newId(),
+            title: String = "",
+            layout: PageLayout = PageLayout.INFINITE,
+        ): NoteDocument {
             val now = System.currentTimeMillis()
-            return NoteDocument(id, title, now, now)
+            return NoteDocument(id, title, now, now, layout = layout)
         }
     }
 }

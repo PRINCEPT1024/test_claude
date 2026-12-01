@@ -18,6 +18,7 @@ object NoteSerializer {
         root.put("createdAt", doc.createdAt)
         root.put("updatedAt", doc.updatedAt)
         root.put("background", doc.background.name)
+        root.put("layout", doc.layout.name)
 
         val images = JSONArray()
         for (img in doc.images) {
@@ -73,6 +74,8 @@ object NoteSerializer {
             updatedAt = root.optLong("updatedAt", System.currentTimeMillis()),
             background = runCatching { PageBackground.valueOf(root.optString("background")) }
                 .getOrDefault(PageBackground.RULED),
+            layout = runCatching { PageLayout.valueOf(root.optString("layout")) }
+                .getOrDefault(PageLayout.INFINITE),
         )
         root.optJSONArray("images")?.let { arr ->
             for (i in 0 until arr.length()) {

@@ -12,6 +12,7 @@ import android.text.TextPaint
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
@@ -51,6 +52,14 @@ class NoteRenderer {
     private val linePaint = Paint().apply { color = lineColor; strokeWidth = 0f }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val tmpRect = RectF()
+
+    val deskColor = Color.rgb(0xE4, 0xE6, 0xEA)
+    private val shadowPaint = Paint().apply { color = Color.argb(40, 0, 0, 0) }
+    private val pageNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(0x75, 0x75, 0x75)
+        textSize = 14f
+        textAlign = Paint.Align.CENTER
+    }
 
     private class CachedLayout(val text: String, val width: Int, val size: Float, val color: Int, val layout: StaticLayout)
     private val layoutCache = HashMap<String, CachedLayout>()
@@ -100,12 +109,61 @@ class NoteRenderer {
 
     // ---------------------------------------------------------------- layers
 
-    /** Everything that is "stuck" to the page. */
-    fun drawPageLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider, visible: RectF) {
-        drawPaper(canvas, doc.background, visible)
+    /**
+     * Everything that is "stuck" to the page. In page mode this draws [pageCount] sheets on a
+     * grey desk, each clipped so content never spills into the gaps.
+     */
+    fun drawPageLayer(
+        canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider, visible: RectF,
+        pageCount: Int = 1, showPageNumbers: Boolean = true,
+    ) {
+        val layout = doc.layout
+        if (!layout.isPaged) {
+            drawPaper(canvas, doc.background, visible)
+            drawContent(canvas, doc, bitmaps)
+            return
+        }
+        canvas.drawColor(deskColor)
+        forEachVisiblePage(layout, pageCount, visible) { index, page ->
+            tmpRect.set(page)
+            tmpRect.offset(0f, 3f)
+            canvas.drawRect(tmpRect, shadowPaint)
+            canvas.save()
+            canvas.clipRect(page)
+            tmpRect.setIntersect(page, visible)
+            drawPaper(canvas, doc.background, tmpRect)
+            drawContent(canvas, doc, bitmaps)
+            canvas.restore()
+            if (showPageNumbers) {
+                canvas.drawText("${index + 1} / $pageCount", page.centerX(), page.bottom + 26f, pageNumberPaint)
+            }
+        }
+    }
+
+    /** Pinned pictures (with their ink), text and free ink — no paper. */
+    fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
         for (t in doc.texts) drawText(canvas, t)
         for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
+    }
+
+    /** Calls [block] with each sheet that intersects [visible]. The RectF is reused. */
+    inline fun forEachVisiblePage(layout: PageLayout, pageCount: Int, visible: RectF, block: (Int, RectF) -> Unit) {
+        if (!layout.isPaged) return
+        val first = layout.pageIndexAt(visible.top).coerceIn(0, pageCount - 1)
+        val last = layout.pageIndexAt(visible.bottom).coerceIn(0, pageCount - 1)
+        val page = RectF()
+        for (i in first..last) {
+            val top = layout.pageTop(i)
+            page.set(0f, top, layout.width, top + layout.height)
+            if (RectF.intersects(page, visible)) block(i, page)
+        }
+    }
+
+    /** Number of sheets that contain content (at least 1). */
+    fun contentPageCount(doc: NoteDocument): Int {
+        val b = contentBounds(doc) ?: return 1
+        return doc.layout.pageIndexAt(b.bottom - 1f) + 1
     }
 
     /** Unpinned pictures, which float above the page. */
@@ -259,6 +317,20 @@ class NoteRenderer {
     fun renderThumbnail(doc: NoteDocument, bitmaps: BitmapProvider, outW: Int, outH: Int): Bitmap {
         val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
+        if (doc.layout.isPaged) {
+            // Preview the first sheet.
+            val layout = doc.layout
+            canvas.drawColor(deskColor)
+            val page = RectF(0f, 0f, layout.width, layout.height)
+            val s = min(outW / layout.width, outH / layout.height) * 0.94f
+            canvas.translate((outW - layout.width * s) / 2f, (outH - layout.height * s) / 2f)
+            canvas.scale(s, s)
+            canvas.clipRect(page)
+            drawPaper(canvas, doc.background, page)
+            drawContent(canvas, doc, bitmaps)
+            drawFloatingLayer(canvas, doc, bitmaps)
+            return bmp
+        }
         val content = contentBounds(doc)
         // Show at least a reasonable slice of page so a tiny doodle isn't blown up.
         val minW = 600f
