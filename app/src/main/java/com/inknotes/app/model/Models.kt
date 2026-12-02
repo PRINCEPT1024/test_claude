@@ -50,9 +50,9 @@ enum class PageLayout(val width: Float, val height: Float) {
  * [points] is packed as x0, y0, p0, x1, y1, p1, ... where p is pen pressure in 0..1.
  *
  * When [anchorId] is null the coordinates are page coordinates. When it names an image,
- * the stroke was written on top of that (pinned) image and its coordinates — and [width] —
- * are stored in the image's local space, normalised by the image width. That way the ink
- * follows the picture when it is later unpinned, moved or resized.
+ * the stroke was written on top of that (pinned) image and is stored in the image's unit
+ * square (x / width, y / height, width / sqrt(width × height)). That way the ink follows the
+ * picture when it is later unpinned, moved, stretched or rotated.
  */
 class Stroke(
     val id: String,
@@ -87,20 +87,31 @@ class Stroke(
         Stroke(id, tool, color, newWidth, newPoints, anchorId)
 }
 
+/**
+ * Something placed on the page that can float above it (unpinned: move, resize, rotate) or be
+ * stuck to it (pinned: write over it). (x, y) is the top-left of the box before rotation;
+ * [rotation] is in degrees, clockwise, about the box centre.
+ */
+interface PageObject {
+    val id: String
+    var x: Float
+    var y: Float
+    var rotation: Float
+    var pinned: Boolean
+}
+
 /** A picture placed on the page. Position/size are in page coordinates. */
 data class ImageItem(
-    val id: String,
+    override val id: String,
     val fileName: String,
-    var x: Float,
-    var y: Float,
+    override var x: Float,
+    override var y: Float,
     var width: Float,
     var height: Float,
-    var pinned: Boolean = false,
-) {
+    override var pinned: Boolean = false,
+    override var rotation: Float = 0f,
+) : PageObject {
     val aspect: Float get() = if (width == 0f) 1f else height / width
-    fun contains(px: Float, py: Float) = px >= x && px <= x + width && py >= y && py <= y + height
-    fun containsRect(l: Float, t: Float, r: Float, b: Float) =
-        l >= x && t >= y && r <= x + width && b <= y + height
 }
 
 /** Character formatting kinds for rich text. */
@@ -117,15 +128,18 @@ data class TextSpan(val start: Int, val end: Int, val kind: SpanKind, val value:
  * style; [spans] override them per character (bold, italic, underline, size, font, colour).
  */
 data class TextItem(
-    val id: String,
-    var x: Float,
-    var y: Float,
+    override val id: String,
+    override var x: Float,
+    override var y: Float,
     var width: Float,
     var text: String,
     var color: Int,
     var size: Float,
     var spans: List<TextSpan> = emptyList(),
-)
+    /** Text boxes from older versions were part of the page, so they load pinned. */
+    override var pinned: Boolean = true,
+    override var rotation: Float = 0f,
+) : PageObject
 
 class NoteDocument(
     val id: String,

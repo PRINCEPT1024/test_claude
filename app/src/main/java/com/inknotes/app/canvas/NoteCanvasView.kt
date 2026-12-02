@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
@@ -19,11 +20,13 @@ import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.PageObject
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.newId
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -31,16 +34,19 @@ import kotlin.math.min
 enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, TEXT }
 
 /**
- * Infinite, zoomable note page that accepts ink (stylus or finger), typed text and pictures.
+ * Infinite (or paged), zoomable note page that accepts ink (stylus or finger), text boxes
+ * and pictures.
  *
- * Pictures:
- *  - Unpinned pictures float above the page. Drag to move, drag the corner handle or pinch
- *    with two fingers to resize. Tap the pin button to pin.
- *  - Pinned pictures become part of the page: any tool works over them, so you can write
- *    and highlight on top. Ink that lies entirely on a pinned picture is attached to it and
- *    travels with it if it is unpinned and moved later. Tap the small pin badge to unpin.
+ * Pictures and text boxes are "page objects" and behave the same way:
+ *  - Unpinned objects float above the page. Tap to select; drag to move; use the handles to
+ *    resize (pictures: width, height or both freely; text: wrap width) and rotate (free
+ *    handle above the box, or the 90° button); pinch with two fingers to rotate (and, for
+ *    pictures, scale). Buttons on the selection delete it or pin it.
+ *  - Pinned objects become part of the page: any tool works over them, so you can write and
+ *    highlight on top. Ink that lies entirely on a pinned picture is attached to it and
+ *    follows it later. Tap the small pin badge to unpin.
  *
- * Gestures: two fingers always pan/zoom the page (or resize the picture they started on).
+ * Gestures: two fingers pan/zoom the page (or manipulate the object they started on).
  * With [stylusOnly] on, a single finger pans and only the stylus draws (palm rejection).
  */
 class NoteCanvasView @JvmOverloads constructor(
@@ -49,7 +55,7 @@ class NoteCanvasView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     interface Listener {
-        /** Text tool tapped: edit [existing], or create a new box at (pageX, pageY). */
+        /** Edit [existing] text (cursor near pageX/pageY), or create a new box at (pageX, pageY). */
         fun onTextRequested(existing: TextItem?, pageX: Float, pageY: Float)
         fun onDocumentChanged()
         fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean)
@@ -83,7 +89,6 @@ class NoteCanvasView @JvmOverloads constructor(
     var tool: Tool = Tool.PEN
         set(value) {
             field = value
-            if (value != Tool.SELECT && document?.text(selectedId) != null) selectedId = null
             invalidate()
         }
 
@@ -129,7 +134,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (!layout.isPaged || width == 0) return
         val margin = 16f * density
         val contentW = layout.width * scale
-        val contentH = (layout.pageTop(pageCount - 1) + layout.height + LayoutGapForLabel) * scale
+        val contentH = (layout.pageTop(pageCount - 1) + layout.height + LABEL_ROOM) * scale
         tx = if (contentW + 2 * margin <= width) (width - contentW) / 2f
         else tx.coerceIn(width - contentW - margin, margin)
         ty = if (contentH + 2 * margin <= height) margin
@@ -186,9 +191,10 @@ class NoteCanvasView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** Page-space bounds of the open text editor, outlined on screen. */
+    /** Page-space box of the open text editor (before rotation), outlined on screen. */
     var editBox: RectF? = null
         set(value) { field = value; invalidate() }
+    var editBoxRotation = 0f
 
     /** Hide this text box from the canvas while the editor shows it. */
     fun hideTextWhileEditing(id: String?) {
@@ -211,20 +217,28 @@ class NoteCanvasView @JvmOverloads constructor(
     private var baseValid = false
     private var liveTransform = false // pan/zoom in progress: draw directly, skip the cache
     private val visibleRect = RectF()
-    private val tmpRect = RectF()
-    private val tmpRect2 = RectF()
+    private val pt = FloatArray(2)
+    private val pt2 = FloatArray(2)
+    private val outlinePath = Path()
 
     private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.rgb(0x1E, 0x88, 0xE5)
+        color = ACCENT
         strokeWidth = 2f * density
         pathEffect = DashPathEffect(floatArrayOf(8f * density, 5f * density), 0f)
     }
-    private val buttonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0x1E, 0x88, 0xE5) }
+    private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = ACCENT; strokeWidth = 2f * density
+    }
+    private val buttonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ACCENT }
     private val dangerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xE5, 0x39, 0x35) }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0xCC, 0x37, 0x47, 0x4F) }
+    private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * density
+    }
+    private val accentRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = ACCENT; strokeWidth = 2.5f * density
     }
     private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Color.GRAY; strokeWidth = 1.5f * density
@@ -234,16 +248,65 @@ class NoteCanvasView @JvmOverloads constructor(
     private val iconDelete = icon(R.drawable.ic_close)
     private val iconEdit = icon(R.drawable.ic_edit)
     private val iconResize = icon(R.drawable.ic_resize)
+    private val iconRotate90 = icon(R.drawable.ic_rotate_90)
+    private val iconRotateFree = icon(R.drawable.ic_rotate_free)
 
     private fun icon(res: Int): Drawable = ContextCompat.getDrawable(context, res)!!.mutate().apply { setTint(Color.WHITE) }
 
     private val buttonRadius = 16f * density
-    private val buttonTouchRadius = 26f * density
+    private val edgeHandleRadius = 9f * density
+    private val handleTouchRadius = 24f * density
     private val badgeRadius = 13f * density
+    private val rotateHandleOffset = 40f * density
+    private val textPadPx = 6f * density
+
+    // ------------------------------------------------------------------ page objects
+
+    private fun objW(o: PageObject): Float = when (o) {
+        is ImageItem -> o.width
+        is TextItem -> o.width
+        else -> 0f
+    }
+
+    private fun objH(o: PageObject): Float = when (o) {
+        is ImageItem -> o.height
+        is TextItem -> renderer.textHeight(o)
+        else -> 0f
+    }
+
+    private fun findObject(d: NoteDocument, id: String?): PageObject? = d.image(id) ?: d.text(id)
+
+    /** The selected (always unpinned) object, if any. */
+    private fun selectedObject(): PageObject? {
+        val d = document ?: return null
+        return findObject(d, selectedId)?.takeIf { !it.pinned }
+    }
+
+    /** Page point -> object-local point (into [pt]). */
+    private fun local(o: PageObject, px: Float, py: Float): FloatArray =
+        Geometry.toLocal(px, py, o.x, o.y, objW(o), objH(o), o.rotation, pt)
+
+    /** Object-local point -> screen point (into [out]). */
+    private fun localToScreen(o: PageObject, lx: Float, ly: Float, out: FloatArray): FloatArray {
+        Geometry.localToPage(lx, ly, o.x, o.y, objW(o), objH(o), o.rotation, out)
+        out[0] = toScreenX(out[0]); out[1] = toScreenY(out[1])
+        return out
+    }
+
+    private fun hitObject(o: PageObject, px: Float, py: Float, slop: Float = 0f): Boolean {
+        val w = objW(o)
+        val h = objH(o)
+        val p = local(o, px, py)
+        return p[0] >= -slop && p[1] >= -slop && p[0] <= w + slop && p[1] <= h + slop
+    }
+
+    /** Floating objects from bottom to top (text above pictures). */
+    private fun floatingObjects(d: NoteDocument): List<PageObject> =
+        d.images.filter { !it.pinned } + d.texts.filter { !it.pinned && it.id != renderer.hiddenTextId }
 
     // ------------------------------------------------------------------ selection & history
 
-    /** Id of the selected unpinned image or text box. */
+    /** Id of the selected unpinned picture or text box. */
     private var selectedId: String? = null
 
     private class Snapshot(
@@ -275,7 +338,7 @@ class NoteCanvasView @JvmOverloads constructor(
         d.texts.clear(); s.texts.mapTo(d.texts) { it.copy() }
         val layoutChanged = d.layout != s.layout
         d.layout = s.layout
-        if (d.image(selectedId)?.pinned != false && d.text(selectedId) == null) selectedId = null
+        if (selectedObject() == null) selectedId = null
         updatePageCount()
         if (layoutChanged) {
             resetView()
@@ -353,8 +416,9 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     /**
-     * Save the result of on-canvas editing: creates a new box ([existingId] null), updates an
-     * existing one, or deletes it when [text] is blank. Undoable; no-op when nothing changed.
+     * Save the result of on-canvas editing: creates a new (unpinned, selected) box when
+     * [existingId] is null, updates an existing one, or deletes it when [text] is blank.
+     * Undoable; no-op when nothing changed.
      */
     fun commitTextBox(
         existingId: String?, x: Float, y: Float, width: Float,
@@ -363,19 +427,35 @@ class NoteCanvasView @JvmOverloads constructor(
         val d = document ?: return
         val existing = d.text(existingId)
         if (existing == null && text.isBlank()) return
-        if (existing != null && existing.text == text && existing.spans == spans && existing.width == width) return
+        if (existing != null && existing.text == text && existing.spans == spans && existing.width == width) {
+            if (!existing.pinned) { selectedId = existing.id; invalidate() }
+            return
+        }
         pushUndo()
         if (existing != null) {
             if (text.isBlank()) {
                 d.texts.remove(existing)
                 if (selectedId == existing.id) selectedId = null
             } else {
+                // Keep the box centred where it was if its height changed while rotated.
+                val oldH = renderer.textHeight(existing)
+                val oldW = existing.width
                 existing.text = text
                 existing.spans = spans
                 existing.width = width
+                if (existing.rotation != 0f) {
+                    val tl = Geometry.resizeKeepingAnchor(
+                        existing.x, existing.y, oldW, oldH, existing.rotation,
+                        width, renderer.textHeight(existing), 0f, 0f,
+                    )
+                    existing.x = tl[0]; existing.y = tl[1]
+                }
+                if (!existing.pinned) selectedId = existing.id
             }
         } else {
-            d.texts += TextItem(newId(), x, y, width, text, baseColor, baseSize, spans)
+            val item = TextItem(newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false)
+            d.texts += item
+            selectedId = item.id
         }
         changed()
     }
@@ -415,15 +495,23 @@ class NoteCanvasView @JvmOverloads constructor(
         listener?.onDocumentChanged()
     }
 
-    private fun setPinned(img: ImageItem, pinned: Boolean) {
+    private fun setPinned(o: PageObject, pinned: Boolean) {
+        val d = document ?: return
         pushUndo()
-        img.pinned = pinned
-        // Keep z-order intuitive: newly pinned pictures go on top of other pinned ones,
-        // newly unpinned ones float on top of everything.
-        document!!.images.remove(img)
-        document!!.images.add(img)
-        selectedId = if (pinned) null else img.id
+        o.pinned = pinned
+        // Keep z-order intuitive: the object just (un)pinned goes on top of its layer.
+        when (o) {
+            is ImageItem -> { d.images.remove(o); d.images.add(o) }
+            is TextItem -> { d.texts.remove(o); d.texts.add(o) }
+        }
+        selectedId = if (pinned) null else o.id
         changed()
+    }
+
+    private fun rotateBy90(o: PageObject) {
+        pushUndo()
+        o.rotation = Geometry.normalizeDegrees(o.rotation + 90f)
+        changed(rebuildBase = false)
     }
 
     // ------------------------------------------------------------------ drawing
@@ -504,47 +592,57 @@ class NoteCanvasView @JvmOverloads constructor(
         c.restore()
     }
 
-    private fun screenRect(img: ImageItem, out: RectF): RectF {
-        out.set(toScreenX(img.x), toScreenY(img.y), toScreenX(img.x + img.width), toScreenY(img.y + img.height))
-        return out
-    }
-
-    private fun screenRect(t: TextItem, out: RectF): RectF {
-        renderer.textBounds(t, out)
-        out.set(toScreenX(out.left), toScreenY(out.top), toScreenX(out.right), toScreenY(out.bottom))
-        return out
+    /** Outline a (rotated) page-space box, padded by [padPx] screen pixels. */
+    private fun drawBoxOutline(
+        canvas: Canvas, x: Float, y: Float, w: Float, h: Float, rotation: Float, padPx: Float, paint: Paint,
+    ) {
+        val pad = padPx / scale
+        outlinePath.reset()
+        val corners = arrayOf(-pad to -pad, w + pad to -pad, w + pad to h + pad, -pad to h + pad)
+        corners.forEachIndexed { i, (lx, ly) ->
+            Geometry.localToPage(lx, ly, x, y, w, h, rotation, pt2)
+            val sx = toScreenX(pt2[0]); val sy = toScreenY(pt2[1])
+            if (i == 0) outlinePath.moveTo(sx, sy) else outlinePath.lineTo(sx, sy)
+        }
+        outlinePath.close()
+        canvas.drawPath(outlinePath, paint)
     }
 
     private fun drawOverlay(canvas: Canvas, d: NoteDocument) {
-        // Pin badges on pinned pictures (tap to unpin).
-        for (img in d.images) {
-            if (!img.pinned) continue
-            val r = screenRect(img, tmpRect)
-            if (r.width() < badgeRadius * 4 || r.height() < badgeRadius * 4) continue
-            val (bx, by) = badgeCenter(r)
-            canvas.drawCircle(bx, by, badgeRadius, badgePaint)
-            drawIcon(canvas, iconPin, bx, by, badgeRadius * 0.62f)
+        // Pin badges on pinned objects (tap to unpin).
+        for (o in pinnedObjects(d)) {
+            val b = badgeScreen(o) ?: continue
+            canvas.drawCircle(b[0], b[1], badgeRadius, badgePaint)
+            drawIcon(canvas, iconPin, b[0], b[1], badgeRadius * 0.62f)
         }
 
-        d.image(selectedId)?.takeIf { !it.pinned }?.let { img ->
-            val r = screenRect(img, tmpRect)
-            canvas.drawRect(r, selectionPaint)
-            drawButton(canvas, r.left, r.top, dangerPaint, iconDelete)
-            drawButton(canvas, r.right, r.top, buttonPaint, iconPin)
-            drawButton(canvas, r.right, r.bottom, buttonPaint, iconResize)
-        }
-        d.text(selectedId)?.let { t ->
-            val r = screenRect(t, tmpRect)
-            r.inset(-6f * density, -6f * density)
-            canvas.drawRect(r, selectionPaint)
-            drawButton(canvas, r.left, r.top, dangerPaint, iconDelete)
-            drawButton(canvas, r.right, r.top, buttonPaint, iconEdit)
+        selectedObject()?.let { o ->
+            val w = objW(o)
+            val h = objH(o)
+            drawBoxOutline(canvas, o.x, o.y, w, h, o.rotation, padPx(o), selectionPaint)
+            // Stem to the rotation handle.
+            val top = localToScreen(o, w / 2f, -padPx(o) / scale, FloatArray(2))
+            val rot = handleScreen(o, Handle.ROTATE, FloatArray(2))
+            canvas.drawLine(top[0], top[1], rot[0], rot[1], linkPaint)
+            for (hd in handlesFor(o)) {
+                val p = handleScreen(o, hd, pt2)
+                when (hd) {
+                    Handle.DELETE -> drawButton(canvas, p[0], p[1], dangerPaint, iconDelete)
+                    Handle.PIN -> drawButton(canvas, p[0], p[1], buttonPaint, iconPin)
+                    Handle.ROTATE_90 -> drawButton(canvas, p[0], p[1], buttonPaint, iconRotate90)
+                    Handle.ROTATE -> drawButton(canvas, p[0], p[1], buttonPaint, iconRotateFree)
+                    Handle.EDIT -> drawButton(canvas, p[0], p[1], buttonPaint, iconEdit)
+                    Handle.RESIZE_BOTH -> drawButton(canvas, p[0], p[1], buttonPaint, iconResize)
+                    Handle.RESIZE_W, Handle.RESIZE_H -> {
+                        canvas.drawCircle(p[0], p[1], edgeHandleRadius, whitePaint)
+                        canvas.drawCircle(p[0], p[1], edgeHandleRadius, accentRingPaint)
+                    }
+                }
+            }
         }
 
         editBox?.let { b ->
-            tmpRect.set(toScreenX(b.left), toScreenY(b.top), toScreenX(b.right), toScreenY(b.bottom))
-            tmpRect.inset(-6f * density, -4f * density)
-            canvas.drawRect(tmpRect, selectionPaint)
+            drawBoxOutline(canvas, b.left, b.top, b.width(), b.height(), editBoxRotation, textPadPx, selectionPaint)
         }
 
         if (gesture == Gesture.ERASE && eraserVisible) {
@@ -552,7 +650,26 @@ class NoteCanvasView @JvmOverloads constructor(
         }
     }
 
-    private fun badgeCenter(r: RectF) = (r.right - badgeRadius - 6f * density) to (r.top + badgeRadius + 6f * density)
+    private fun pinnedObjects(d: NoteDocument): List<PageObject> =
+        d.images.filter { it.pinned } + d.texts.filter { it.pinned && it.id != renderer.hiddenTextId }
+
+    /** Screen centre of an object's pin badge, or null when it is too small to show one. */
+    private fun badgeScreen(o: PageObject): FloatArray? {
+        val w = objW(o)
+        val h = objH(o)
+        return when (o) {
+            is ImageItem -> {
+                if (w * scale < badgeRadius * 4 || h * scale < badgeRadius * 4) return null
+                val inset = (badgeRadius + 6f * density) / scale
+                localToScreen(o, w - inset, inset, FloatArray(2))
+            }
+            else -> {
+                // Just outside the top-right corner, so it doesn't cover the text.
+                val off = (badgeRadius + 4f * density) / scale
+                localToScreen(o, w + off, min(h / 2f, off), FloatArray(2))
+            }
+        }
+    }
 
     private fun drawButton(canvas: Canvas, cx: Float, cy: Float, fill: Paint, icon: Drawable) {
         canvas.drawCircle(cx, cy, buttonRadius, fill)
@@ -565,10 +682,45 @@ class NoteCanvasView @JvmOverloads constructor(
         icon.draw(canvas)
     }
 
+    // ------------------------------------------------------------------ selection handles
+
+    private enum class Handle { ROTATE, DELETE, PIN, EDIT, RESIZE_BOTH, ROTATE_90, RESIZE_W, RESIZE_H }
+
+    /** Handles in hit-test priority order. */
+    private fun handlesFor(o: PageObject): List<Handle> = when (o) {
+        is ImageItem -> listOf(
+            Handle.ROTATE, Handle.DELETE, Handle.PIN, Handle.RESIZE_BOTH,
+            Handle.ROTATE_90, Handle.RESIZE_W, Handle.RESIZE_H,
+        )
+        else -> listOf(Handle.ROTATE, Handle.DELETE, Handle.PIN, Handle.EDIT, Handle.ROTATE_90, Handle.RESIZE_W)
+    }
+
+    /** Text boxes get a little breathing room around the glyphs (in screen pixels). */
+    private fun padPx(o: PageObject) = if (o is TextItem) textPadPx else 0f
+
+    private fun handleScreen(o: PageObject, hd: Handle, out: FloatArray): FloatArray {
+        val w = objW(o)
+        val h = objH(o)
+        val p = padPx(o) / scale
+        val (lx, ly) = when (hd) {
+            Handle.DELETE -> -p to -p
+            Handle.PIN -> w + p to -p
+            Handle.ROTATE_90 -> -p to h + p
+            Handle.EDIT, Handle.RESIZE_BOTH -> w + p to h + p
+            Handle.RESIZE_W -> w + p to h / 2f
+            Handle.RESIZE_H -> w / 2f to h + p
+            Handle.ROTATE -> w / 2f to -p - rotateHandleOffset / scale
+        }
+        return localToScreen(o, lx, ly, out)
+    }
+
     // ------------------------------------------------------------------ input
 
-    private enum class Gesture { NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP }
-    private enum class Button { DELETE, PIN, EDIT_TEXT, UNPIN_BADGE }
+    private enum class Gesture {
+        NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP
+    }
+
+    private enum class Button { DELETE, PIN, UNPIN_BADGE, EDIT_TEXT, ROTATE_90 }
 
     private var gesture = Gesture.NONE
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -580,6 +732,7 @@ class NoteCanvasView @JvmOverloads constructor(
     private var lastFocusX = 0f
     private var lastFocusY = 0f
     private var lastSpan = 0f
+    private var lastAngle = 0f
     private var drawingWithStylus = false
     private var activeIsStylus = false
     private var eraserVisible = false
@@ -588,16 +741,17 @@ class NoteCanvasView @JvmOverloads constructor(
     /** Contacts wider than ~20 mm are treated as a palm (when the device reports size). */
     private val palmSizePx = resources.displayMetrics.xdpi * 0.8f
 
-    // Item being manipulated + the undo snapshot taken before the gesture started.
-    private var activeImage: ImageItem? = null
-    private var activeText: TextItem? = null
+    // Object being manipulated + the undo snapshot taken before the gesture started.
+    private var activeObj: PageObject? = null
+    private var activeWasSelected = false
+    private var resizeHandle = Handle.RESIZE_BOTH
+    private var rotateStartAngle = 0f
+    private var rotateStartValue = 0f
     private var pendingSnapshot: Snapshot? = null
     private var gestureModified = false
     private var pressedButton: Button? = null
     private var pressedButtonX = 0f
     private var pressedButtonY = 0f
-    private var resizeAnchorX = 0f
-    private var resizeAnchorY = 0f
 
     // Live stroke buffer (page coordinates, packed x,y,p).
     private var livePoints = FloatArray(3 * 256)
@@ -631,8 +785,7 @@ class NoteCanvasView @JvmOverloads constructor(
         downTime = SystemClock.uptimeMillis()
         gestureModified = false
         pendingSnapshot = null
-        activeImage = null
-        activeText = null
+        activeObj = null
 
         val toolType = ev.getToolType(index)
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
@@ -657,19 +810,15 @@ class NoteCanvasView @JvmOverloads constructor(
             return
         }
 
-        // 1. Controls on the current selection.
-        if (hitSelectionControls(x, y, d)) return
+        // 1. Handles and buttons of the current selection.
+        if (hitSelectionHandles(x, y)) return
 
-        // 2. Pin badge on a pinned picture -> unpin on tap.
-        for (i in d.images.indices.reversed()) {
-            val img = d.images[i]
-            if (!img.pinned) continue
-            val r = screenRect(img, tmpRect)
-            if (r.width() < badgeRadius * 4 || r.height() < badgeRadius * 4) continue
-            val (bx, by) = badgeCenter(r)
-            if (hypot(x - bx, y - by) <= badgeRadius + 8f * density) {
+        // 2. Pin badge on a pinned object -> unpin on tap.
+        for (o in pinnedObjects(d).asReversed()) {
+            val b = badgeScreen(o) ?: continue
+            if (hypot(x - b[0], y - b[1]) <= badgeRadius + 8f * density) {
+                activeObj = o
                 startButton(Button.UNPIN_BADGE, x, y)
-                activeImage = img
                 return
             }
         }
@@ -677,14 +826,15 @@ class NoteCanvasView @JvmOverloads constructor(
         val px = toPageX(x)
         val py = toPageY(y)
 
-        // 3. Unpinned pictures float on top and grab the touch in any tool.
-        //    (Eraser input skips this so erasing near a picture never drags it.)
+        // 3. Floating objects grab the touch in any tool (drag = move, tap = select/edit).
+        //    Eraser input skips this so erasing near a picture never drags it.
         if (!stylusErases && tool != Tool.ERASER) {
-            for (i in d.images.indices.reversed()) {
-                val img = d.images[i]
-                if (!img.pinned && img.contains(px, py)) {
-                    selectedId = img.id
-                    activeImage = img
+            val slop = 8f / scale
+            for (o in floatingObjects(d).asReversed()) {
+                if (hitObject(o, px, py, if (o is TextItem) slop else 0f)) {
+                    activeWasSelected = selectedId == o.id
+                    selectedId = o.id
+                    activeObj = o
                     pendingSnapshot = snapshot()
                     gesture = Gesture.MOVE_ITEM
                     invalidate()
@@ -693,18 +843,9 @@ class NoteCanvasView @JvmOverloads constructor(
             }
         }
 
-        // 4. Select tool: grab text boxes, otherwise pan.
+        // 4. Select tool on empty space: tap clears the selection, drag pans.
         if (tool == Tool.SELECT && !stylusErases) {
-            val t = hitText(px, py, d)
-            if (t != null) {
-                selectedId = t.id
-                activeText = t
-                pendingSnapshot = snapshot()
-                gesture = Gesture.MOVE_ITEM
-            } else {
-                gesture = Gesture.SELECT_TAP
-            }
-            invalidate()
+            gesture = Gesture.SELECT_TAP
             return
         }
 
@@ -749,34 +890,36 @@ class NoteCanvasView @JvmOverloads constructor(
         }
     }
 
-    private fun hitSelectionControls(x: Float, y: Float, d: NoteDocument): Boolean {
-        d.image(selectedId)?.takeIf { !it.pinned }?.let { img ->
-            val r = screenRect(img, tmpRect)
-            when {
-                near(x, y, r.left, r.top) -> { startButton(Button.DELETE, x, y); return true }
-                near(x, y, r.right, r.top) -> { activeImage = img; startButton(Button.PIN, x, y); return true }
-                near(x, y, r.right, r.bottom) -> {
-                    activeImage = img
+    private fun hitSelectionHandles(x: Float, y: Float): Boolean {
+        val o = selectedObject() ?: return false
+        for (hd in handlesFor(o)) {
+            val p = handleScreen(o, hd, pt2)
+            if (hypot(x - p[0], y - p[1]) > handleTouchRadius) continue
+            activeObj = o
+            when (hd) {
+                Handle.DELETE -> startButton(Button.DELETE, x, y)
+                Handle.PIN -> startButton(Button.PIN, x, y)
+                Handle.EDIT -> startButton(Button.EDIT_TEXT, x, y)
+                Handle.ROTATE_90 -> startButton(Button.ROTATE_90, x, y)
+                Handle.RESIZE_BOTH, Handle.RESIZE_W, Handle.RESIZE_H -> {
+                    resizeHandle = hd
                     pendingSnapshot = snapshot()
-                    resizeAnchorX = img.x
-                    resizeAnchorY = img.y
                     gesture = Gesture.RESIZE_ITEM
-                    return true
+                }
+                Handle.ROTATE -> {
+                    val c = localToScreen(o, objW(o) / 2f, objH(o) / 2f, FloatArray(2))
+                    rotateStartAngle = angleDeg(x - c[0], y - c[1])
+                    rotateStartValue = o.rotation
+                    pendingSnapshot = snapshot()
+                    gesture = Gesture.ROTATE_ITEM
                 }
             }
-        }
-        d.text(selectedId)?.let { t ->
-            val r = screenRect(t, tmpRect)
-            r.inset(-6f * density, -6f * density)
-            when {
-                near(x, y, r.left, r.top) -> { startButton(Button.DELETE, x, y); return true }
-                near(x, y, r.right, r.top) -> { activeText = t; startButton(Button.EDIT_TEXT, x, y); return true }
-            }
+            return true
         }
         return false
     }
 
-    private fun near(x: Float, y: Float, cx: Float, cy: Float) = hypot(x - cx, y - cy) <= buttonTouchRadius
+    private fun angleDeg(dx: Float, dy: Float) = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
 
     private fun startButton(b: Button, x: Float, y: Float) {
         gesture = Gesture.BUTTON
@@ -785,12 +928,13 @@ class NoteCanvasView @JvmOverloads constructor(
         pressedButtonY = y
     }
 
+    /** Topmost text box (pinned or floating) under a page point. */
     private fun hitText(px: Float, py: Float, d: NoteDocument): TextItem? {
-        for (i in d.texts.indices.reversed()) {
-            val t = d.texts[i]
-            renderer.textBounds(t, tmpRect2)
-            tmpRect2.inset(-8f, -8f)
-            if (tmpRect2.contains(px, py)) return t
+        val slop = 8f / scale
+        val floating = d.texts.filter { !it.pinned }
+        val pinned = d.texts.filter { it.pinned }
+        for (t in (pinned + floating).asReversed()) {
+            if (hitObject(t, px, py, slop)) return t
         }
         return null
     }
@@ -817,7 +961,6 @@ class NoteCanvasView @JvmOverloads constructor(
         if (activeIsStylus && gesture != Gesture.NONE) return
         when (gesture) {
             Gesture.DRAW -> {
-                // A stylus is writing: ignore the palm/fingers.
                 if (drawingWithStylus) return
                 // A finger stroke that just started becomes a pinch instead.
                 if (SystemClock.uptimeMillis() - downTime < 250 || liveCount < 6) {
@@ -825,21 +968,16 @@ class NoteCanvasView @JvmOverloads constructor(
                     beginPinch(ev, Gesture.PINCH)
                 }
             }
-            Gesture.ERASE -> if (!isStylusEvent(ev)) {
+            Gesture.ERASE -> {
                 eraserVisible = false
                 finishErase()
                 beginPinch(ev, Gesture.PINCH)
             }
-            Gesture.MOVE_ITEM -> if (activeImage != null) beginPinch(ev, Gesture.PINCH_ITEM) else beginPinch(ev, Gesture.PINCH)
+            Gesture.MOVE_ITEM -> beginPinch(ev, if (activeObj != null) Gesture.PINCH_ITEM else Gesture.PINCH)
             Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
             Gesture.PINCH, Gesture.PINCH_ITEM -> resetPinchTracking(ev, -1)
-            Gesture.RESIZE_ITEM -> Unit
+            Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM -> Unit
         }
-    }
-
-    private fun isStylusEvent(ev: MotionEvent): Boolean {
-        val t = ev.getToolType(0)
-        return t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
     }
 
     private fun beginPinch(ev: MotionEvent, g: Gesture) {
@@ -851,11 +989,12 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     private fun resetPinchTracking(ev: MotionEvent, excludeIndex: Int) {
-        val f = focusAndSpan(ev, excludeIndex) ?: return
-        lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]
+        val f = focusSpanAngle(ev, excludeIndex) ?: return
+        lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]; lastAngle = f[3]
     }
 
-    private fun focusAndSpan(ev: MotionEvent, excludeIndex: Int): FloatArray? {
+    /** Focus point, distance and angle (degrees) of the first two pointers. */
+    private fun focusSpanAngle(ev: MotionEvent, excludeIndex: Int): FloatArray? {
         var a = -1
         var b = -1
         for (i in 0 until ev.pointerCount) {
@@ -865,7 +1004,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (a < 0 || b < 0) return null
         val ax = ev.getX(a); val ay = ev.getY(a)
         val bx = ev.getX(b); val by = ev.getY(b)
-        return floatArrayOf((ax + bx) / 2f, (ay + by) / 2f, hypot(ax - bx, ay - by))
+        return floatArrayOf((ax + bx) / 2f, (ay + by) / 2f, hypot(ax - bx, ay - by), angleDeg(bx - ax, by - ay))
     }
 
     private fun onPointerUp(ev: MotionEvent, d: NoteDocument) {
@@ -880,11 +1019,7 @@ class NoteCanvasView @JvmOverloads constructor(
                     val keep = if (upIndex == 0) 1 else 0
                     activePointerId = ev.getPointerId(keep)
                     lastX = ev.getX(keep); lastY = ev.getY(keep)
-                    if (gesture == Gesture.PINCH_ITEM) {
-                        gesture = Gesture.MOVE_ITEM
-                    } else {
-                        gesture = Gesture.PAN
-                    }
+                    gesture = if (gesture == Gesture.PINCH_ITEM) Gesture.MOVE_ITEM else Gesture.PAN
                 }
             }
             Gesture.PAN, Gesture.SELECT_TAP -> {
@@ -947,49 +1082,95 @@ class NoteCanvasView @JvmOverloads constructor(
                 }
             }
             Gesture.PINCH -> {
-                val f = focusAndSpan(ev, -1) ?: return
+                val f = focusSpanAngle(ev, -1) ?: return
                 val factor = if (lastSpan > 0f) f[2] / lastSpan else 1f
                 zoomAround(f[0], f[1], factor)
                 tx += f[0] - lastFocusX
                 ty += f[1] - lastFocusY
                 clampTransform()
-                lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]
+                lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]; lastAngle = f[3]
                 invalidate()
             }
             Gesture.PINCH_ITEM -> {
-                val img = activeImage ?: return
-                val f = focusAndSpan(ev, -1) ?: return
-                val factor = if (lastSpan > 0f) f[2] / lastSpan else 1f
+                val o = activeObj ?: return
+                val f = focusSpanAngle(ev, -1) ?: return
                 markModified()
-                Geometry.scaleImageAbout(img, factor, toPageX(f[0]), toPageY(f[1]), MIN_IMAGE_SIZE, MAX_IMAGE_SIZE)
-                img.x += (f[0] - lastFocusX) / scale
-                img.y += (f[1] - lastFocusY) / scale
-                lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]
+                val fx = toPageX(f[0])
+                val fy = toPageY(f[1])
+                // Two-finger twist rotates the object about the fingers.
+                var delta = f[3] - lastAngle
+                if (delta > 180f) delta -= 360f
+                if (delta < -180f) delta += 360f
+                val tl = Geometry.rotateBoxAbout(o.x, o.y, objW(o), objH(o), delta, fx, fy)
+                o.x = tl[0]; o.y = tl[1]
+                o.rotation = Geometry.normalizeDegrees(o.rotation + delta)
+                // Pinch scales pictures (keeping their proportions).
+                if (o is ImageItem && lastSpan > 0f) {
+                    Geometry.scaleImageAbout(o, f[2] / lastSpan, fx, fy, MIN_OBJECT_SIZE, MAX_OBJECT_SIZE)
+                }
+                o.x += (f[0] - lastFocusX) / scale
+                o.y += (f[1] - lastFocusY) / scale
+                lastFocusX = f[0]; lastFocusY = f[1]; lastSpan = f[2]; lastAngle = f[3]
                 invalidate()
             }
             Gesture.MOVE_ITEM -> {
+                val o = activeObj ?: return
                 if (!gestureModified && hypot(x - downX, y - downY) < touchSlop) return
-                val dx = (x - lastX) / scale
-                val dy = (y - lastY) / scale
                 markModified()
-                activeImage?.let { it.x += dx; it.y += dy; invalidate() }
-                activeText?.let { it.x += dx; it.y += dy; invalidateBase() }
+                o.x += (x - lastX) / scale
+                o.y += (y - lastY) / scale
+                invalidate()
             }
             Gesture.RESIZE_ITEM -> {
-                val img = activeImage ?: return
+                val o = activeObj ?: return
                 markModified()
-                // Keep the top-left corner fixed and preserve the aspect ratio.
-                val aspect = img.aspect
-                val wByX = toPageX(x) - resizeAnchorX
-                val wByY = (toPageY(y) - resizeAnchorY) / aspect
-                img.width = max(wByX, wByY).coerceIn(MIN_IMAGE_SIZE, MAX_IMAGE_SIZE)
-                img.height = img.width * aspect
+                resizeTo(o, toPageX(x), toPageY(y))
+                invalidate()
+            }
+            Gesture.ROTATE_ITEM -> {
+                val o = activeObj ?: return
+                markModified()
+                val c = localToScreen(o, objW(o) / 2f, objH(o) / 2f, FloatArray(2))
+                val angle = angleDeg(x - c[0], y - c[1])
+                o.rotation = Geometry.snapRotation(rotateStartValue + angle - rotateStartAngle)
                 invalidate()
             }
             Gesture.BUTTON, Gesture.NONE -> Unit
         }
         lastX = x
         lastY = y
+    }
+
+    /** Drag a resize handle to page point (px, py); the opposite edge/corner stays put. */
+    private fun resizeTo(o: PageObject, px: Float, py: Float) {
+        val w = objW(o)
+        val h = objH(o)
+        val p = local(o, px, py)
+        val pad = padPx(o) / scale
+        when (o) {
+            is ImageItem -> {
+                var newW = w
+                var newH = h
+                var ax = 0f
+                var ay = 0f
+                when (resizeHandle) {
+                    Handle.RESIZE_W -> { newW = p[0]; ay = 0.5f }
+                    Handle.RESIZE_H -> { newH = p[1]; ax = 0.5f }
+                    else -> { newW = p[0]; newH = p[1] }
+                }
+                newW = newW.coerceIn(MIN_OBJECT_SIZE, MAX_OBJECT_SIZE)
+                newH = newH.coerceIn(MIN_OBJECT_SIZE, MAX_OBJECT_SIZE)
+                val tl = Geometry.resizeKeepingAnchor(o.x, o.y, w, h, o.rotation, newW, newH, ax, ay)
+                o.x = tl[0]; o.y = tl[1]; o.width = newW; o.height = newH
+            }
+            is TextItem -> {
+                // Text: the handle sets the wrap width; the height follows the text.
+                val newW = (p[0] - pad).coerceIn(max(o.size * 2f, MIN_OBJECT_SIZE), MAX_OBJECT_SIZE)
+                o.width = newW
+                val tl = Geometry.resizeKeepingAnchor(o.x, o.y, w, h, o.rotation, newW, renderer.textHeight(o), 0f, 0f)
+                o.x = tl[0]; o.y = tl[1]
+            }
+        }
     }
 
     private fun markModified() {
@@ -1023,17 +1204,29 @@ class NoteCanvasView @JvmOverloads constructor(
             }
             Gesture.BUTTON -> {
                 val b = pressedButton
-                if (b != null && hypot(x - pressedButtonX, y - pressedButtonY) < buttonTouchRadius) {
+                val o = activeObj
+                if (b != null && hypot(x - pressedButtonX, y - pressedButtonY) < handleTouchRadius) {
                     when (b) {
                         Button.DELETE -> deleteSelection()
-                        Button.PIN -> activeImage?.let { setPinned(it, true) }
-                        Button.UNPIN_BADGE -> activeImage?.let { setPinned(it, false) }
-                        Button.EDIT_TEXT -> activeText?.let { listener?.onTextRequested(it, it.x, it.y) }
+                        Button.PIN -> o?.let { setPinned(it, true) }
+                        Button.UNPIN_BADGE -> o?.let { setPinned(it, false) }
+                        Button.ROTATE_90 -> o?.let { rotateBy90(it) }
+                        Button.EDIT_TEXT -> (o as? TextItem)?.let { listener?.onTextRequested(it, it.x, it.y) }
                     }
                 }
             }
-            Gesture.MOVE_ITEM, Gesture.RESIZE_ITEM, Gesture.PINCH_ITEM -> {
-                if (gestureModified) changed(rebuildBase = activeText != null)
+            Gesture.MOVE_ITEM -> {
+                val o = activeObj
+                if (gestureModified) {
+                    changed(rebuildBase = false)
+                } else if (o is TextItem && (tool == Tool.TEXT || activeWasSelected)) {
+                    // Tap on a text box with the Text tool, or a second tap on a selected
+                    // one: start typing.
+                    listener?.onTextRequested(o, toPageX(x), toPageY(y))
+                }
+            }
+            Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM, Gesture.PINCH_ITEM -> {
+                if (gestureModified) changed(rebuildBase = false)
             }
             Gesture.SELECT_TAP -> {
                 if (selectedId != null) { selectedId = null; invalidate() }
@@ -1045,8 +1238,10 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun cancelGesture() {
         if (gesture == Gesture.ERASE) finishErase()
-        if (gesture == Gesture.MOVE_ITEM || gesture == Gesture.RESIZE_ITEM || gesture == Gesture.PINCH_ITEM) {
-            if (gestureModified) changed()
+        if (gesture == Gesture.MOVE_ITEM || gesture == Gesture.RESIZE_ITEM ||
+            gesture == Gesture.PINCH_ITEM || gesture == Gesture.ROTATE_ITEM
+        ) {
+            if (gestureModified) changed(rebuildBase = false)
         }
         liveCount = 0
         endGesture()
@@ -1057,8 +1252,7 @@ class NoteCanvasView @JvmOverloads constructor(
         activeIsStylus = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         pressedButton = null
-        activeImage = null
-        activeText = null
+        activeObj = null
         pendingSnapshot = null
         eraserVisible = false
         if (liveTransform) {
@@ -1109,8 +1303,10 @@ class NoteCanvasView @JvmOverloads constructor(
             } else {
                 val img = d.image(anchor)
                 // Ink on a floating (unpinned) picture is protected while erasing.
-                img != null && img.pinned &&
-                    Geometry.strokeHit(s, (px - img.x) / img.width, (py - img.y) / img.width, r / img.width)
+                if (img == null || !img.pinned) return@removeAll false
+                val b = Geometry.rotatedBounds(img.x, img.y, img.width, img.height, img.rotation)
+                if (px < b[0] - r || px > b[2] + r || py < b[1] - r || py > b[3] + r) return@removeAll false
+                Geometry.strokeHit(Geometry.anchoredToPage(s, img), px, py, r)
             }
         }
         if (removed) {
@@ -1134,9 +1330,10 @@ class NoteCanvasView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_UNDO = 100
-        const val MIN_IMAGE_SIZE = 40f
-        const val MAX_IMAGE_SIZE = 6000f
+        const val MIN_OBJECT_SIZE = 40f
+        const val MAX_OBJECT_SIZE = 6000f
         /** Room below the last sheet for its page number. */
-        private const val LayoutGapForLabel = 40f
+        private const val LABEL_ROOM = 40f
+        private val ACCENT = Color.rgb(0x1E, 0x88, 0xE5)
     }
 }

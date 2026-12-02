@@ -29,17 +29,71 @@ class ModelTest {
     }
 
     @Test
-    fun strokeOnPinnedImageIsAnchoredInLocalSpace() {
+    fun strokeOnPinnedImageIsAnchoredInUnitSquare() {
         val img = ImageItem("img", "a.jpg", x = 100f, y = 200f, width = 400f, height = 300f, pinned = true)
         val s = Geometry.anchorIfOnPinnedImage(stroke(150f, 250f, 300f, 400f), listOf(img))
         assertEquals("img", s.anchorId)
-        assertEquals(4f / 400f, s.width, 1e-6f)
-        assertEquals(0.125f, s.points[0], 1e-6f) // (150-100)/400
-        assertEquals(0.125f, s.points[1], 1e-6f) // (250-200)/400
-        // Round trip back to page space.
-        val back = Geometry.toPage(s.points, img)
-        assertEquals(300f, back[3], 1e-4f)
-        assertEquals(400f, back[4], 1e-4f)
+        assertEquals(0.125f, s.points[0], 1e-6f)            // (150-100)/400
+        assertEquals(50f / 300f, s.points[1], 1e-6f)         // (250-200)/300
+        assertEquals(4f / kotlin.math.sqrt(400f * 300f), s.width, 1e-6f)
+        val back = Geometry.anchoredToPage(s, img)
+        assertEquals(300f, back.points[3], 1e-3f)
+        assertEquals(400f, back.points[4], 1e-3f)
+        assertEquals(4f, back.width, 1e-4f)
+    }
+
+    @Test
+    fun anchoredInkStretchesAndRotatesWithPicture() {
+        val img = ImageItem("img", "a.jpg", 0f, 0f, 100f, 100f, pinned = true)
+        val s = Geometry.anchorIfOnPinnedImage(stroke(50f, 50f, 100f, 50f), listOf(img))
+        // Stretch horizontally: the end of the stroke follows the right edge.
+        img.width = 200f
+        assertEquals(200f, Geometry.anchoredToPage(s, img).points[3], 1e-3f)
+        // Rotate 90° clockwise about the centre (100, 50): right-middle -> bottom-middle.
+        img.rotation = 90f
+        val p = Geometry.anchoredToPage(s, img).points
+        assertEquals(100f, p[3], 1e-3f)
+        assertEquals(150f, p[4], 1e-3f)
+    }
+
+    @Test
+    fun strokeOnRotatedPinnedImageIsDetected() {
+        // A tall thin picture rotated 90° covers a wide area instead.
+        val img = ImageItem("img", "a.jpg", 90f, 0f, 20f, 200f, pinned = true, rotation = 90f)
+        // Centre (100, 100); after rotation it spans x 0..200, y 90..110.
+        assertTrue(Geometry.isOnImage(floatArrayOf(10f, 100f, 1f, 190f, 100f, 1f), img))
+        assertFalse(Geometry.isOnImage(floatArrayOf(100f, 10f, 1f), img))
+    }
+
+    @Test
+    fun resizeKeepsAnchorFixedOnRotatedBox() {
+        val x = 0f; val y = 0f; val w = 100f; val h = 50f; val rot = 30f
+        val before = Geometry.localToPage(0f, 0f, x, y, w, h, rot)
+        val tl = Geometry.resizeKeepingAnchor(x, y, w, h, rot, 160f, 90f, 0f, 0f)
+        val after = Geometry.localToPage(0f, 0f, tl[0], tl[1], 160f, 90f, rot)
+        assertEquals(before[0], after[0], 1e-3f)
+        assertEquals(before[1], after[1], 1e-3f)
+    }
+
+    @Test
+    fun rotationSnapsToRightAngles() {
+        assertEquals(90f, Geometry.snapRotation(87f), 0f)
+        assertEquals(0f, Geometry.snapRotation(-3f), 0f)
+        assertEquals(45f, Geometry.snapRotation(45f), 0f)
+        assertEquals(270f, Geometry.normalizeDegrees(-90f), 0f)
+    }
+
+    @Test
+    fun version1AnchoredInkIsMigrated() {
+        val doc = NoteDocument.create(id = "n")
+        doc.images += ImageItem("img", "a.jpg", 0f, 0f, 400f, 200f, pinned = true)
+        // v1: point (200, 100) on a 400x200 picture stored as (200/400, 100/400), width 4/400.
+        doc.strokes += Stroke("s", StrokeTool.PEN, 0, 4f / 400f, floatArrayOf(0.5f, 0.25f, 1f), anchorId = "img")
+        val json = NoteSerializer.toJson(doc).replace("\"version\":2", "\"version\":1")
+        val page = Geometry.anchoredToPage(NoteSerializer.fromJson(json).strokes.single(), doc.images.single())
+        assertEquals(200f, page.points[0], 1e-3f)
+        assertEquals(100f, page.points[1], 1e-3f)
+        assertEquals(4f, page.width, 1e-3f)
     }
 
     @Test
@@ -82,8 +136,8 @@ class ModelTest {
         val doc = NoteDocument.create(id = "note-1", title = "Biology")
         doc.background = PageBackground.GRID
         doc.layout = PageLayout.A4_LANDSCAPE
-        doc.images += ImageItem("img", "a.jpg", 1f, 2f, 300f, 150f, pinned = true)
-        doc.texts += TextItem("t", 5f, 6f, 200f, "Hello\nworld", 0xFF112233.toInt(), 24f)
+        doc.images += ImageItem("img", "a.jpg", 1f, 2f, 300f, 150f, pinned = true, rotation = 30f)
+        doc.texts += TextItem("t", 5f, 6f, 200f, "Hello\nworld", 0xFF112233.toInt(), 24f, pinned = false, rotation = 270f)
         doc.strokes += Stroke("s1", StrokeTool.HIGHLIGHTER, 0x66FFEB3B, 22f, floatArrayOf(1f, 2f, 0.5f, 3f, 4f, 0.7f))
         doc.strokes += Stroke("s2", StrokeTool.PEN, -16777216, 0.01f, floatArrayOf(0.1f, 0.2f, 1f), anchorId = "img")
         doc.strokes += Stroke("orphan", StrokeTool.PEN, 0, 1f, floatArrayOf(0f, 0f, 1f), anchorId = "gone")

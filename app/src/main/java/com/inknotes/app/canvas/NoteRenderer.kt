@@ -3,6 +3,7 @@ package com.inknotes.app.canvas
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -10,6 +11,7 @@ import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageBackground
@@ -23,6 +25,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** Supplies decoded bitmaps for image items, keyed by file name. */
 fun interface BitmapProvider {
@@ -149,10 +152,10 @@ class NoteRenderer {
         }
     }
 
-    /** Pinned pictures (with their ink), text and free ink — no paper. */
+    /** Pinned pictures (with their ink), pinned text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (t in doc.texts) if (t.id != hiddenTextId) drawText(canvas, t)
+        for (t in doc.texts) if (t.pinned && t.id != hiddenTextId) drawText(canvas, t)
         for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
     }
 
@@ -175,30 +178,61 @@ class NoteRenderer {
         return doc.layout.pageIndexAt(b.bottom - 1f) + 1
     }
 
-    /** Unpinned pictures, which float above the page. */
+    /** Unpinned pictures and text boxes, which float above the page (text on top). */
     fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (!img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (t in doc.texts) if (!t.pinned && t.id != hiddenTextId) drawText(canvas, t)
     }
 
     fun drawImageWithInk(canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider) {
+        canvas.save()
+        if (img.rotation != 0f) canvas.rotate(img.rotation, img.x + img.width / 2f, img.y + img.height / 2f)
         tmpRect.set(img.x, img.y, img.x + img.width, img.y + img.height)
         val bmp = bitmaps.bitmapFor(img.fileName)
         if (bmp != null) canvas.drawBitmap(bmp, null, tmpRect, imagePaint)
         else canvas.drawRect(tmpRect, placeholderPaint)
 
-        var saved = false
+        // Ink written on the picture, stored in its unit square: map it onto the current
+        // (possibly stretched) box; the pen width follows the picture's overall scale.
+        var clipped = false
         for (s in doc.strokes) {
             if (s.anchorId != img.id) continue
-            if (!saved) {
-                canvas.save()
+            if (!clipped) {
                 canvas.clipRect(tmpRect)
-                canvas.translate(img.x, img.y)
-                canvas.scale(img.width, img.width)
-                saved = true
+                clipped = true
             }
-            drawStroke(canvas, s)
+            drawAnchoredStroke(canvas, s, img)
         }
-        if (saved) canvas.restore()
+        canvas.restore()
+    }
+
+    private val anchorMatrix = Matrix()
+    private val anchorPath = Path()
+    private var mappedPoints = FloatArray(0)
+
+    private fun drawAnchoredStroke(canvas: Canvas, s: Stroke, img: ImageItem) {
+        val n = s.pointCount
+        if (n == 0) return
+        val penScale = sqrt(img.width * img.height)
+        val width = s.width * penScale
+        if (n >= 2 && (s.tool == StrokeTool.HIGHLIGHTER || s.uniformPressure)) {
+            val local = (s.renderCache as? Path) ?: buildSmoothPath(s.points, n).also { s.renderCache = it }
+            anchorMatrix.setScale(img.width, img.height)
+            anchorMatrix.postTranslate(img.x, img.y)
+            local.transform(anchorMatrix, anchorPath)
+            drawInk(canvas, s.tool, s.color, width, s.points, n, anchorPath)
+        } else {
+            if (mappedPoints.size < s.points.size) mappedPoints = FloatArray(s.points.size)
+            val src = s.points
+            var i = 0
+            while (i + 2 < src.size) {
+                mappedPoints[i] = img.x + src[i] * img.width
+                mappedPoints[i + 1] = img.y + src[i + 1] * img.height
+                mappedPoints[i + 2] = src[i + 2]
+                i += 3
+            }
+            drawInk(canvas, s.tool, s.color, width, mappedPoints, n)
+        }
     }
 
     // ---------------------------------------------------------------- ink
@@ -291,15 +325,13 @@ class NoteRenderer {
         return layout
     }
 
-    fun textBounds(t: TextItem, out: RectF): RectF {
-        val l = textLayout(t)
-        out.set(t.x, t.y, t.x + t.width, t.y + max(l.height.toFloat(), t.size))
-        return out
-    }
+    /** Height of a text box (its laid-out text, at least one line). */
+    fun textHeight(t: TextItem): Float = max(textLayout(t).height.toFloat(), t.size)
 
     fun drawText(canvas: Canvas, t: TextItem) {
         val layout = textLayout(t)
         canvas.save()
+        if (t.rotation != 0f) canvas.rotate(t.rotation, t.x + t.width / 2f, t.y + textHeight(t) / 2f)
         canvas.translate(t.x, t.y)
         layout.draw(canvas)
         canvas.restore()
@@ -312,8 +344,14 @@ class NoteRenderer {
         fun add(l: Float, t: Float, rt: Float, b: Float) {
             if (r == null) r = RectF(l, t, rt, b) else r!!.union(l, t, rt, b)
         }
-        for (img in doc.images) add(img.x, img.y, img.x + img.width, img.y + img.height)
-        for (t in doc.texts) { textBounds(t, tmpRect); add(tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom) }
+        for (img in doc.images) {
+            val b = Geometry.rotatedBounds(img.x, img.y, img.width, img.height, img.rotation)
+            add(b[0], b[1], b[2], b[3])
+        }
+        for (t in doc.texts) {
+            val b = Geometry.rotatedBounds(t.x, t.y, t.width, textHeight(t), t.rotation)
+            add(b[0], b[1], b[2], b[3])
+        }
         for (s in doc.strokes) {
             if (s.anchorId != null) continue
             val b = s.bounds

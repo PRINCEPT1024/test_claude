@@ -32,7 +32,7 @@
     <string name="text_hint">Type here…</string>
 
     <string name="image_import_failed">Couldn’t open that picture</string>
-    <string name="hint_pin">Drag to move, drag the corner to resize. Tap 📌 to pin it so you can write on it.</string>
+    <string name="hint_pin">Drag to move. Use the handles to resize or rotate. Tap 📌 to pin it so you can write on it.</string>
     <string name="stylus_detected">Stylus detected: fingers now pan and zoom, the stylus writes.</string>
 
     <string name="export_pdf">Export as PDF</string>

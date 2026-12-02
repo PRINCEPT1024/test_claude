@@ -49,6 +49,9 @@ class TextEditingController(
     private var existingId: String? = null
     private var boxX = 0f
     private var boxY = 0f
+    private var boxRotation = 0f
+    /** Existing boxes keep their width (set with the resize handle); new ones grow as you type. */
+    private var fixedWidth: Float? = null
     private var baseSize = RichText.DEFAULT_SIZE.toFloat()
     private var baseColor = defaultStyle.color
 
@@ -64,8 +67,6 @@ class TextEditingController(
 
     init {
         editor.visibility = View.GONE
-        editor.pivotX = 0f
-        editor.pivotY = 0f
         container.addView(
             editor,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
@@ -156,9 +157,13 @@ class TextEditingController(
         if (existing != null) {
             boxX = existing.x
             boxY = existing.y
+            boxRotation = existing.rotation
+            fixedWidth = existing.width
             baseSize = existing.size
             baseColor = existing.color
         } else {
+            boxRotation = 0f
+            fixedWidth = null
             boxX = pageX
             // Centre the first line on the tap.
             boxY = pageY - defaultStyle.size * 0.6f
@@ -175,12 +180,16 @@ class TextEditingController(
         } else {
             MAX_INFINITE_WIDTH
         }
-        if (existing != null) maxWidth = max(maxWidth, existing.width)
-
         editor.setTextSize(TypedValue.COMPLEX_UNIT_PX, baseSize)
         editor.setTextColor(baseColor)
-        editor.maxWidth = maxWidth.toInt()
-        editor.minWidth = (baseSize * 2f).toInt()
+        val fixed = fixedWidth
+        if (fixed != null) {
+            editor.minWidth = fixed.toInt()
+            editor.maxWidth = fixed.toInt()
+        } else {
+            editor.maxWidth = maxWidth.toInt()
+            editor.minWidth = (baseSize * 2f).toInt()
+        }
         editor.baseStyle = RichText.Style(size = baseSize.toInt(), color = baseColor)
         editor.load(existing?.let { RichText.toSpannable(it.text, it.spans) } ?: "")
         editor.typingStyle = defaultStyle
@@ -215,8 +224,8 @@ class TextEditingController(
         val content = editor.text ?: SpannableString("")
         val text = content.toString().trimEnd()
         val spans = RichText.fromSpanned(content, text.length)
-        // +1 so the canvas never wraps a line the editor kept on one line.
-        val width = ((editor.layout?.width ?: editor.width).toFloat() + 1f).coerceAtLeast(1f)
+        // New boxes: +1 so the canvas never wraps a line the editor kept on one line.
+        val width = fixedWidth ?: ((editor.layout?.width ?: editor.width).toFloat() + 1f).coerceAtLeast(1f)
         defaultStyle = editor.typingStyle
 
         hideKeyboard()
@@ -235,10 +244,18 @@ class TextEditingController(
     fun reposition() {
         if (!isEditing) return
         val z = canvas.zoom
+        // The view scales and rotates about its centre; shift it so its top-left (before
+        // rotation) lands on the box's top-left on screen.
+        val cx = editor.width / 2f
+        val cy = editor.height / 2f
+        editor.pivotX = cx
+        editor.pivotY = cy
         editor.scaleX = z
         editor.scaleY = z
-        editor.translationX = canvas.pageToScreenX(boxX)
-        editor.translationY = canvas.pageToScreenY(boxY)
+        editor.rotation = boxRotation
+        editor.translationX = canvas.pageToScreenX(boxX) + z * cx - cx
+        editor.translationY = canvas.pageToScreenY(boxY) + z * cy - cy
+        canvas.editBoxRotation = boxRotation
         canvas.editBox = RectF(boxX, boxY, boxX + editor.width, boxY + max(editor.height, 1))
     }
 
@@ -247,6 +264,7 @@ class TextEditingController(
         val layout = editor.layout ?: return
         val sel = editor.selectionEnd.coerceIn(0, editor.length())
         val line = layout.getLineForOffset(sel)
+        if (boxRotation != 0f) return // keep it simple for rotated boxes
         val x = boxX + layout.getPrimaryHorizontal(sel)
         canvas.ensureVisible(
             x - 8f, boxY + layout.getLineTop(line),

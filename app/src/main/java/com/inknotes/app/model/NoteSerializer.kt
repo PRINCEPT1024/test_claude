@@ -8,7 +8,7 @@ import java.util.Base64
 
 /** JSON (de)serialisation. Stroke points are stored as base64 little-endian float32 for compactness. */
 object NoteSerializer {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun toJson(doc: NoteDocument): String {
         val root = JSONObject()
@@ -31,6 +31,7 @@ object NoteSerializer {
                     .put("w", img.width.toDouble())
                     .put("h", img.height.toDouble())
                     .put("pinned", img.pinned)
+                    .put("rot", img.rotation.toDouble())
             )
         }
         root.put("images", images)
@@ -46,6 +47,8 @@ object NoteSerializer {
                     .put("text", t.text)
                     .put("color", t.color)
                     .put("size", t.size.toDouble())
+                    .put("pinned", t.pinned)
+                    .put("rot", t.rotation.toDouble())
                     .put("spans", JSONArray().apply {
                         for (sp in t.spans) {
                             put(JSONObject().put("s", sp.start).put("e", sp.end).put("k", sp.kind.name).put("v", sp.value))
@@ -93,6 +96,7 @@ object NoteSerializer {
                     width = o.getDouble("w").toFloat(),
                     height = o.getDouble("h").toFloat(),
                     pinned = o.optBoolean("pinned", false),
+                    rotation = o.optDouble("rot", 0.0).toFloat(),
                 )
             }
         }
@@ -108,6 +112,8 @@ object NoteSerializer {
                     color = o.getInt("color"),
                     size = o.getDouble("size").toFloat(),
                     spans = readSpans(o.optJSONArray("spans"), o.getString("text").length),
+                    pinned = o.optBoolean("pinned", true),
+                    rotation = o.optDouble("rot", 0.0).toFloat(),
                 )
             }
         }
@@ -128,6 +134,14 @@ object NoteSerializer {
         // Drop ink anchored to images that no longer exist.
         val imageIds = doc.images.map { it.id }.toSet()
         doc.strokes.removeAll { it.anchorId != null && it.anchorId !in imageIds }
+        // Older files used a different coordinate scheme for ink on pictures.
+        if (root.optInt("version", 1) < 2) {
+            for (i in doc.strokes.indices) {
+                val s = doc.strokes[i]
+                val img = doc.image(s.anchorId) ?: continue
+                doc.strokes[i] = Geometry.migrateAnchoredV1(s, img)
+            }
+        }
         return doc
     }
 
