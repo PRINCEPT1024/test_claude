@@ -868,7 +868,7 @@ class NoteCanvasView @JvmOverloads constructor(
         return floatArrayOf((ax + bx) / 2f, (ay + by) / 2f, hypot(ax - bx, ay - by))
     }
 
-    private fun onPointerUp(ev: MotionEvent) {
+    private fun onPointerUp(ev: MotionEvent, d: NoteDocument) {
         val upIndex = ev.actionIndex
         val remaining = ev.pointerCount - 1
         when (gesture) {

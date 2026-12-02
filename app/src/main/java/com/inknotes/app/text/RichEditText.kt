@@ -93,11 +93,11 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     override fun onTextContextMenuItem(id: Int): Boolean =
         super.onTextContextMenuItem(if (id == android.R.id.paste) android.R.id.pasteAsPlainText else id)
 
-    private fun hasSelection(): Boolean = selectionStart in 0 until selectionEnd
+    private fun hasRange(): Boolean = selectionStart in 0 until selectionEnd
 
     private fun applyToSelection(kind: SpanKind, value: String?) {
         val t = text ?: return
-        if (hasSelection()) RichText.apply(t, selectionStart, selectionEnd, kind, value)
+        if (hasRange()) RichText.apply(t, selectionStart, selectionEnd, kind, value)
     }
 
     fun setBold(on: Boolean) {
