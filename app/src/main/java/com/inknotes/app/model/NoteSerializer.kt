@@ -46,6 +46,11 @@ object NoteSerializer {
                     .put("text", t.text)
                     .put("color", t.color)
                     .put("size", t.size.toDouble())
+                    .put("spans", JSONArray().apply {
+                        for (sp in t.spans) {
+                            put(JSONObject().put("s", sp.start).put("e", sp.end).put("k", sp.kind.name).put("v", sp.value))
+                        }
+                    })
             )
         }
         root.put("texts", texts)
@@ -102,6 +107,7 @@ object NoteSerializer {
                     text = o.getString("text"),
                     color = o.getInt("color"),
                     size = o.getDouble("size").toFloat(),
+                    spans = readSpans(o.optJSONArray("spans"), o.getString("text").length),
                 )
             }
         }
@@ -123,6 +129,19 @@ object NoteSerializer {
         val imageIds = doc.images.map { it.id }.toSet()
         doc.strokes.removeAll { it.anchorId != null && it.anchorId !in imageIds }
         return doc
+    }
+
+    private fun readSpans(arr: JSONArray?, textLength: Int): List<TextSpan> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<TextSpan>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val kind = runCatching { SpanKind.valueOf(o.getString("k")) }.getOrNull() ?: continue
+            val start = o.optInt("s").coerceIn(0, textLength)
+            val end = o.optInt("e").coerceIn(start, textLength)
+            if (end > start) out += TextSpan(start, end, kind, o.optString("v", ""))
+        }
+        return out
     }
 
     fun metaJson(doc: NoteDocument): String = JSONObject()

@@ -14,6 +14,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -45,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
 
 class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
@@ -54,6 +57,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var optionsBar: View
     private lateinit var swatchRow: LinearLayout
     private lateinit var sizeSlider: Slider
+    private lateinit var textFormatBar: View
+    private lateinit var textController: TextEditingController
 
     private var doc: NoteDocument? = null
     private var dirty = false
@@ -66,11 +71,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     // Per-tool settings.
     private var penColor = PEN_COLORS[0]
     private var highlighterColor = HIGHLIGHTER_COLORS[0]
-    private var textColor = PEN_COLORS[0]
     private var penWidth = 3f
     private var highlighterWidth = 22f
     private var eraserRadius = 12f
-    private var textSize = 22f
 
     private val bitmapCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 4).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
@@ -113,13 +116,17 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContentView(R.layout.activity_editor)
         repo = NoteRepository.get(this)
 
+        // Pad for system bars and the keyboard, so the page shrinks above the keyboard
+        // instead of hiding the text being typed.
         val root = findViewById<View>(R.id.root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, max(bars.bottom, ime.bottom))
             WindowInsetsCompat.CONSUMED
         }
 
@@ -132,6 +139,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         optionsBar = findViewById(R.id.options_bar)
         swatchRow = findViewById(R.id.swatches)
         sizeSlider = findViewById(R.id.size_slider)
+        textFormatBar = findViewById(R.id.text_format_bar)
+        textController = TextEditingController(
+            this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
+        ) { onTextStateChanged() }
+        onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
         canvasView.listener = this
         canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
@@ -145,8 +157,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 Tool.PEN -> penWidth = value
                 Tool.HIGHLIGHTER -> highlighterWidth = value
                 Tool.ERASER -> eraserRadius = value
-                Tool.TEXT -> textSize = value
-                Tool.SELECT -> Unit
+                Tool.TEXT, Tool.SELECT -> Unit
             }
             applyToolSettings()
         }
@@ -175,7 +186,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val group = findViewById<MaterialButtonToggleGroup>(R.id.tool_group)
         group.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
-            canvasView.tool = when (checkedId) {
+            val newTool = when (checkedId) {
                 R.id.tool_select -> Tool.SELECT
                 R.id.tool_pen -> Tool.PEN
                 R.id.tool_highlighter -> Tool.HIGHLIGHTER
@@ -183,6 +194,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 R.id.tool_text -> Tool.TEXT
                 else -> Tool.PEN
             }
+            // Leaving the text tool closes (and saves) an open text box.
+            if (newTool != Tool.TEXT && textController.isEditing) textController.finish()
+            canvasView.tool = newTool
             refreshOptionsBar()
         }
         group.check(R.id.tool_pen)
@@ -190,16 +204,22 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         refreshOptionsBar()
     }
 
+    private var shownPalette: IntArray? = null
+
     private fun refreshOptionsBar() {
         val tool = canvasView.tool
-        optionsBar.isVisible = tool != Tool.SELECT
-        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || tool == Tool.TEXT
+        val textMode = tool == Tool.TEXT || textController.isEditing
+        optionsBar.isVisible = tool != Tool.SELECT || textMode
+        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode
+        // Text uses the size menu in the format bar instead of the slider.
+        sizeSlider.isVisible = !textMode
+        textFormatBar.isVisible = textMode
 
         val (from, to, value) = when (tool) {
             Tool.PEN -> Triple(1f, 20f, penWidth)
             Tool.HIGHLIGHTER -> Triple(8f, 48f, highlighterWidth)
             Tool.ERASER -> Triple(4f, 60f, eraserRadius)
-            Tool.TEXT -> Triple(12f, 72f, textSize)
+            Tool.TEXT -> Triple(1f, 20f, penWidth) // slider hidden for text
             Tool.SELECT -> Triple(1f, 20f, penWidth)
         }
         sizeSlider.valueFrom = from
@@ -207,12 +227,20 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         sizeSlider.stepSize = 1f
         sizeSlider.value = value.coerceIn(from, to)
 
-        val colors = if (tool == Tool.HIGHLIGHTER) HIGHLIGHTER_COLORS else PEN_COLORS
-        val current = when (tool) {
-            Tool.HIGHLIGHTER -> highlighterColor
-            Tool.TEXT -> textColor
+        val colors = if (tool == Tool.HIGHLIGHTER && !textMode) HIGHLIGHTER_COLORS else PEN_COLORS
+        val current = when {
+            textMode -> textController.currentStyle.color
+            tool == Tool.HIGHLIGHTER -> highlighterColor
             else -> penColor
         }
+        if (shownPalette === colors) {
+            // Same palette: just move the selection ring (cheap; runs while typing).
+            for (i in 0 until swatchRow.childCount) {
+                (swatchRow.getChildAt(i) as? SwatchView)?.let { it.chosen = it.color == ColorUtils.setAlphaComponent(current, 255) }
+            }
+            return
+        }
+        shownPalette = colors
         swatchRow.removeAllViews()
         val size = resources.getDimensionPixelSize(R.dimen.swatch_size)
         val margin = resources.getDimensionPixelSize(R.dimen.swatch_margin)
@@ -221,9 +249,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = margin }
             v.contentDescription = getString(R.string.color_swatch)
             v.setOnClickListener {
-                when (canvasView.tool) {
-                    Tool.HIGHLIGHTER -> highlighterColor = c
-                    Tool.TEXT -> textColor = c
+                when {
+                    canvasView.tool == Tool.TEXT || textController.isEditing -> textController.setColor(c)
+                    canvasView.tool == Tool.HIGHLIGHTER -> highlighterColor = c
                     else -> penColor = c
                 }
                 applyToolSettings()
@@ -272,8 +300,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            R.id.action_undo -> canvasView.undo()
-            R.id.action_redo -> canvasView.redo()
+            R.id.action_undo -> { textController.finish(); canvasView.undo() }
+            R.id.action_redo -> { textController.finish(); canvasView.redo() }
             R.id.action_rename -> showRenameDialog()
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
@@ -282,7 +310,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
             R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
             R.id.action_delete_note -> confirmDeleteNote()
-            R.id.action_export_pdf -> startPdfExport()
+            R.id.action_export_pdf -> { textController.finish(); startPdfExport() }
             R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
             R.id.layout_a4_portrait -> changeLayout(PageLayout.A4_PORTRAIT)
             R.id.layout_a4_landscape -> changeLayout(PageLayout.A4_LANDSCAPE)
@@ -308,6 +336,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun changeLayout(layout: PageLayout) {
         val d = doc ?: return
+        textController.finish()
         if (d.layout == layout) return
         prefs.edit().putString(KEY_DEFAULT_LAYOUT, layout.name).apply()
         canvasView.setPageLayout(layout)
@@ -390,29 +419,24 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     // ------------------------------------------------------------------ canvas callbacks
 
     override fun onTextRequested(existing: TextItem?, pageX: Float, pageY: Float) {
-        val input = EditText(this).apply {
-            setText(existing?.text.orEmpty())
-            setSelection(text.length)
-            hint = getString(R.string.text_hint)
-            minLines = 3
-            gravity = android.view.Gravity.TOP or android.view.Gravity.START
-        }
-        val builder = MaterialAlertDialogBuilder(this)
-            .setTitle(if (existing == null) R.string.add_text else R.string.edit_text)
-            .setView(padded(input))
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                canvasView.commitText(existing, input.text.toString(), pageX, pageY, textColor, textSize)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-        if (existing != null) {
-            builder.setNeutralButton(R.string.delete) { _, _ ->
-                canvasView.commitText(existing, "", pageX, pageY, textColor, textSize)
-            }
-        }
-        val dialog = builder.create()
-        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
-        dialog.show()
-        input.requestFocus()
+        textController.start(existing, pageX, pageY)
+    }
+
+    override fun onTextTapOutside() {
+        textController.finish()
+    }
+
+    override fun onViewportChanged() {
+        textController.reposition()
+    }
+
+    private val closeEditorOnBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = textController.finish()
+    }
+
+    private fun onTextStateChanged() {
+        closeEditorOnBack.isEnabled = textController.isEditing
+        refreshOptionsBar()
     }
 
     override fun onDocumentChanged() {
@@ -445,6 +469,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onPause() {
         super.onPause()
+        textController.finish()
         autosaveJob?.cancel()
         save()
     }
@@ -480,7 +505,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     }
 
     /** A round color chip. */
-    private class SwatchView(context: Context, private val color: Int, private val selected: Boolean) : View(context) {
+    private class SwatchView(context: Context, val color: Int, selected: Boolean) : View(context) {
+        var chosen = selected
+            set(value) { if (field != value) { field = value; invalidate() } }
+
         private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@SwatchView.color }
         private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
@@ -504,7 +532,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             val r = minOf(width, height) / 2f
             canvas.drawCircle(cx, cy, r * 0.62f, fill)
             canvas.drawCircle(cx, cy, r * 0.62f, outline)
-            if (selected) canvas.drawCircle(cx, cy, r * 0.88f, ring)
+            if (chosen) canvas.drawCircle(cx, cy, r * 0.88f, ring)
         }
     }
 

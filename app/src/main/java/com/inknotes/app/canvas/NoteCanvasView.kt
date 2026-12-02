@@ -22,6 +22,7 @@ import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.newId
 import kotlin.math.hypot
 import kotlin.math.max
@@ -54,6 +55,10 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onHistoryChanged(canUndo: Boolean, canRedo: Boolean)
         fun onStylusDetected()
         fun onLayoutChanged(layout: PageLayout) {}
+        /** The user tapped the canvas outside the text box being edited. */
+        fun onTextTapOutside() {}
+        /** Zoom or scroll position changed (the text editor follows it). */
+        fun onViewportChanged() {}
     }
 
     var listener: Listener? = null
@@ -141,6 +146,62 @@ class NoteCanvasView @JvmOverloads constructor(
     /** Page-space centre of what is currently on screen. */
     fun viewportCenter(): Pair<Float, Float> = toPageX(width / 2f) to toPageY(height / 2f)
     fun viewportPageWidth(): Float = width / scale
+
+    /** Current zoom: screen pixels per page unit. */
+    val zoom: Float get() = scale
+    fun pageToScreenX(px: Float) = toScreenX(px)
+    fun pageToScreenY(py: Float) = toScreenY(py)
+
+    /** Scroll just enough to bring the page rectangle on screen (e.g. the text cursor). */
+    fun ensureVisible(left: Float, top: Float, right: Float, bottom: Float) {
+        if (width == 0 || height == 0) return
+        val m = 24f * density
+        var dx = 0f
+        var dy = 0f
+        val sl = toScreenX(left); val sr = toScreenX(right)
+        val st = toScreenY(top); val sb = toScreenY(bottom)
+        if (sb > height - m) dy = height - m - sb
+        if (st + dy < m) dy = m - st
+        if (sr > width - m) dx = width - m - sr
+        if (sl + dx < m) dx = m - sl
+        if (dx == 0f && dy == 0f) return
+        tx += dx; ty += dy
+        clampTransform()
+        invalidateBase()
+    }
+
+    // ------------------------------------------------------------------ text editing state
+
+    /** True while the on-canvas text editor is open; taps then close it instead of drawing. */
+    var textEditing = false
+        set(value) {
+            field = value
+            if (!value) {
+                editBox = null
+                if (renderer.hiddenTextId != null) {
+                    renderer.hiddenTextId = null
+                    invalidateBase()
+                }
+            }
+            invalidate()
+        }
+
+    /** Page-space bounds of the open text editor, outlined on screen. */
+    var editBox: RectF? = null
+        set(value) { field = value; invalidate() }
+
+    /** Hide this text box from the canvas while the editor shows it. */
+    fun hideTextWhileEditing(id: String?) {
+        renderer.hiddenTextId = id
+        if (id != null && selectedId == id) selectedId = null
+        invalidateBase()
+    }
+
+    private var notifiedScale = 0f
+    private var notifiedTx = Float.NaN
+    private var notifiedTy = Float.NaN
+    private var notifiedW = 0
+    private var notifiedH = 0
 
     // ------------------------------------------------------------------ rendering state
 
@@ -291,27 +352,30 @@ class NoteCanvasView @JvmOverloads constructor(
         changed(rebuildBase = false)
     }
 
-    /** Create, update or (with blank text) delete a text box. */
-    fun commitText(existing: TextItem?, text: String, pageX: Float, pageY: Float, color: Int, size: Float) {
+    /**
+     * Save the result of on-canvas editing: creates a new box ([existingId] null), updates an
+     * existing one, or deletes it when [text] is blank. Undoable; no-op when nothing changed.
+     */
+    fun commitTextBox(
+        existingId: String?, x: Float, y: Float, width: Float,
+        text: String, spans: List<TextSpan>, baseSize: Float, baseColor: Int,
+    ) {
         val d = document ?: return
-        val trimmed = text.trimEnd()
-        if (existing == null && trimmed.isBlank()) return
+        val existing = d.text(existingId)
+        if (existing == null && text.isBlank()) return
+        if (existing != null && existing.text == text && existing.spans == spans && existing.width == width) return
         pushUndo()
         if (existing != null) {
-            val item = d.text(existing.id) ?: return
-            if (trimmed.isBlank()) {
-                d.texts.remove(item)
-                if (selectedId == item.id) selectedId = null
+            if (text.isBlank()) {
+                d.texts.remove(existing)
+                if (selectedId == existing.id) selectedId = null
             } else {
-                item.text = trimmed
-                item.width = max(item.width, renderer.preferredTextWidth(trimmed, item.size))
-                    .coerceAtMost(NoteRenderer.MAX_TEXT_WIDTH)
+                existing.text = text
+                existing.spans = spans
+                existing.width = width
             }
         } else {
-            d.texts += TextItem(
-                newId(), pageX, pageY,
-                renderer.preferredTextWidth(trimmed, size), trimmed, color, size,
-            )
+            d.texts += TextItem(newId(), x, y, width, text, baseColor, baseSize, spans)
         }
         changed()
     }
@@ -379,6 +443,10 @@ class NoteCanvasView @JvmOverloads constructor(
             canvas.drawColor(renderer.paperColor); return
         }
         visibleRect.set(toPageX(0f), toPageY(0f), toPageX(width.toFloat()), toPageY(height.toFloat()))
+        if (scale != notifiedScale || tx != notifiedTx || ty != notifiedTy || width != notifiedW || height != notifiedH) {
+            notifiedScale = scale; notifiedTx = tx; notifiedTy = ty; notifiedW = width; notifiedH = height
+            listener?.onViewportChanged()
+        }
 
         val base = baseBitmap
         if (liveTransform || base == null) {
@@ -473,6 +541,12 @@ class NoteCanvasView @JvmOverloads constructor(
             drawButton(canvas, r.right, r.top, buttonPaint, iconEdit)
         }
 
+        editBox?.let { b ->
+            tmpRect.set(toScreenX(b.left), toScreenY(b.top), toScreenX(b.right), toScreenY(b.bottom))
+            tmpRect.inset(-6f * density, -4f * density)
+            canvas.drawRect(tmpRect, selectionPaint)
+        }
+
         if (gesture == Gesture.ERASE && eraserVisible) {
             canvas.drawCircle(lastX, lastY, eraserRadius * scale, eraserPaint)
         }
@@ -507,9 +581,12 @@ class NoteCanvasView @JvmOverloads constructor(
     private var lastFocusY = 0f
     private var lastSpan = 0f
     private var drawingWithStylus = false
+    private var activeIsStylus = false
     private var eraserVisible = false
     private var stylusSeen = false
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    /** Contacts wider than ~20 mm are treated as a palm (when the device reports size). */
+    private val palmSizePx = resources.displayMetrics.xdpi * 0.8f
 
     // Item being manipulated + the undo snapshot taken before the gesture started.
     private var activeImage: ImageItem? = null
@@ -534,21 +611,22 @@ class NoteCanvasView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val d = document ?: return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> onDown(event, d)
-            MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(event)
+            MotionEvent.ACTION_DOWN -> onDown(event, d, 0)
+            MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(event, d)
             MotionEvent.ACTION_MOVE -> onMove(event, d)
-            MotionEvent.ACTION_POINTER_UP -> onPointerUp(event)
-            MotionEvent.ACTION_UP -> onUp(event, d)
+            MotionEvent.ACTION_POINTER_UP -> onPointerUp(event, d)
+            MotionEvent.ACTION_UP -> finishGesture(event.x, event.y, d)
             MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
         return true
     }
 
-    private fun onDown(ev: MotionEvent, d: NoteDocument) {
+    /** Start a gesture with the pointer at [index] (the first pointer, or a stylus taking over). */
+    private fun onDown(ev: MotionEvent, d: NoteDocument, index: Int) {
         parent?.requestDisallowInterceptTouchEvent(true)
-        val x = ev.x
-        val y = ev.y
-        activePointerId = ev.getPointerId(0)
+        val x = ev.getX(index)
+        val y = ev.getY(index)
+        activePointerId = ev.getPointerId(index)
         downX = x; downY = y; lastX = x; lastY = y
         downTime = SystemClock.uptimeMillis()
         gestureModified = false
@@ -556,14 +634,28 @@ class NoteCanvasView @JvmOverloads constructor(
         activeImage = null
         activeText = null
 
-        val toolType = ev.getToolType(0)
+        val toolType = ev.getToolType(index)
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
+        activeIsStylus = isStylus
         if (isStylus && !stylusSeen) {
             stylusSeen = true
             listener?.onStylusDetected()
         }
+        // With stylus-only on, a large contact is a resting palm: ignore it entirely
+        // (a pen landing afterwards still takes over in onPointerDown).
+        if (stylusOnly && !isStylus && ev.getTouchMajor(index) > palmSizePx) {
+            gesture = Gesture.NONE
+            return
+        }
+
         val stylusErases = toolType == MotionEvent.TOOL_TYPE_ERASER ||
             (isStylus && (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
+
+        // 0. While the text editor is open, a tap elsewhere closes it (drags still pan/zoom).
+        if (textEditing) {
+            gesture = Gesture.TEXT_TAP
+            return
+        }
 
         // 1. Controls on the current selection.
         if (hitSelectionControls(x, y, d)) return
@@ -621,8 +713,9 @@ class NoteCanvasView @JvmOverloads constructor(
             invalidate()
         }
 
-        // 5. Palm rejection: with stylus-only on, fingers navigate instead of writing.
-        if (stylusOnly && !isStylus) {
+        // 5. Palm rejection: with stylus-only on, fingers navigate instead of writing
+        //    (but a finger can still tap to place a text box).
+        if (stylusOnly && !isStylus && tool != Tool.TEXT) {
             gesture = Gesture.PAN
             return
         }
@@ -649,7 +742,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 } else {
                     liveColor = penColor; liveWidth = penWidth
                 }
-                addLivePoint(px, py, pressureOf(ev, 0, isStylus))
+                addLivePoint(px, py, pressureOf(ev, index, isStylus))
                 invalidate()
             }
             else -> gesture = Gesture.PAN
@@ -708,7 +801,20 @@ class NoteCanvasView @JvmOverloads constructor(
         return p.coerceIn(0f, 1f)
     }
 
-    private fun onPointerDown(ev: MotionEvent) {
+    private fun onPointerDown(ev: MotionEvent, d: NoteDocument) {
+        val index = ev.actionIndex
+        val t = ev.getToolType(index)
+        val newIsStylus = t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
+        if (newIsStylus && !activeIsStylus && !textEditing) {
+            // The pen landed after a palm or finger: drop whatever the finger was doing
+            // (an unfinished finger stroke is discarded) and let the pen take over.
+            liveCount = 0
+            cancelGesture()
+            onDown(ev, d, index)
+            return
+        }
+        // While the pen is down, every other contact is a resting palm: ignore it.
+        if (activeIsStylus && gesture != Gesture.NONE) return
         when (gesture) {
             Gesture.DRAW -> {
                 // A stylus is writing: ignore the palm/fingers.
@@ -781,11 +887,19 @@ class NoteCanvasView @JvmOverloads constructor(
                     }
                 }
             }
-            else -> {
-                if (ev.getPointerId(upIndex) == activePointerId && gesture != Gesture.DRAW && gesture != Gesture.ERASE) {
+            Gesture.PAN, Gesture.SELECT_TAP -> {
+                if (ev.getPointerId(upIndex) == activePointerId) {
                     val keep = if (upIndex == 0) 1 else 0
                     activePointerId = ev.getPointerId(keep)
                     lastX = ev.getX(keep); lastY = ev.getY(keep)
+                }
+            }
+            Gesture.NONE -> Unit
+            else -> {
+                // The pointer doing the work (e.g. the pen) lifted while a palm stays down:
+                // finish now and ignore the remaining contacts until they lift.
+                if (ev.getPointerId(upIndex) == activePointerId) {
+                    finishGesture(ev.getX(upIndex), ev.getY(upIndex), d)
                 }
             }
         }
@@ -894,17 +1008,18 @@ class NoteCanvasView @JvmOverloads constructor(
         scale = newScale
     }
 
-    private fun onUp(ev: MotionEvent, d: NoteDocument) {
-        val x = ev.x
-        val y = ev.y
+    private fun finishGesture(x: Float, y: Float, d: NoteDocument) {
         when (gesture) {
             Gesture.DRAW -> commitLiveStroke(d)
             Gesture.ERASE -> finishErase()
             Gesture.TEXT_TAP -> {
-                val px = toPageX(x)
-                val py = toPageY(y)
-                val hit = hitText(px, py, d)
-                listener?.onTextRequested(hit, px, py)
+                if (textEditing) {
+                    listener?.onTextTapOutside()
+                } else {
+                    val px = toPageX(x)
+                    val py = toPageY(y)
+                    listener?.onTextRequested(hitText(px, py, d), px, py)
+                }
             }
             Gesture.BUTTON -> {
                 val b = pressedButton
@@ -939,6 +1054,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun endGesture() {
         gesture = Gesture.NONE
+        activeIsStylus = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         pressedButton = null
         activeImage = null

@@ -103,7 +103,19 @@ data class ImageItem(
         l >= x && t >= y && r <= x + width && b <= y + height
 }
 
-/** A typed text box. [width] is the wrap width in page units. */
+/** Character formatting kinds for rich text. */
+enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR }
+
+/**
+ * One formatting run over text[start, end). [value] holds the size (page units), the font
+ * family name or the ARGB colour, depending on [kind]; it is empty for bold/italic/underline.
+ */
+data class TextSpan(val start: Int, val end: Int, val kind: SpanKind, val value: String = "")
+
+/**
+ * A typed text box. [width] is the wrap width in page units. [size] and [color] are the base
+ * style; [spans] override them per character (bold, italic, underline, size, font, colour).
+ */
 data class TextItem(
     val id: String,
     var x: Float,
@@ -112,6 +124,7 @@ data class TextItem(
     var text: String,
     var color: Int,
     var size: Float,
+    var spans: List<TextSpan> = emptyList(),
 )
 
 class NoteDocument(

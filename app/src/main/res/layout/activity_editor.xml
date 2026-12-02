@@ -118,14 +118,83 @@
             app:labelBehavior="floating" />
     </LinearLayout>
 
+    <!-- Text formatting (shown for the Text tool / while editing a text box) -->
+    <HorizontalScrollView
+        android:id="@+id/text_format_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_style"
+                style="@style/FormatDropdown"
+                android:contentDescription="@string/text_style" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_font"
+                style="@style/FormatDropdown"
+                android:contentDescription="@string/text_font" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_size"
+                style="@style/FormatDropdown"
+                android:contentDescription="@string/text_size" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_bold"
+                style="@style/FormatToggle"
+                android:contentDescription="@string/bold"
+                android:text="B" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_italic"
+                style="@style/FormatToggle"
+                android:contentDescription="@string/italic"
+                android:text="I" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_underline"
+                style="@style/FormatToggle"
+                android:contentDescription="@string/underline"
+                android:text="U" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_done"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="@string/done"
+                android:visibility="gone" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="?attr/colorOutlineVariant" />
 
-    <com.inknotes.app.canvas.NoteCanvasView
-        android:id="@+id/canvas"
+    <!-- Canvas plus the on-canvas text editor, which the app adds on top of it. -->
+    <FrameLayout
+        android:id="@+id/canvas_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:clipChildren="true">
+
+        <com.inknotes.app.canvas.NoteCanvasView
+            android:id="@+id/canvas"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
 </LinearLayout>

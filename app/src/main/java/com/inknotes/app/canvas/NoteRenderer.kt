@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -16,6 +17,8 @@ import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextSpan
+import com.inknotes.app.text.RichText
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -61,7 +64,13 @@ class NoteRenderer {
         textAlign = Paint.Align.CENTER
     }
 
-    private class CachedLayout(val text: String, val width: Int, val size: Float, val color: Int, val layout: StaticLayout)
+    private class CachedLayout(
+        val text: String, val spans: List<TextSpan>, val width: Int, val size: Float, val color: Int,
+        val layout: StaticLayout,
+    )
+
+    /** Text box currently open in the on-canvas editor; it is drawn by the editor instead. */
+    var hiddenTextId: String? = null
     private val layoutCache = HashMap<String, CachedLayout>()
 
     // ---------------------------------------------------------------- paper
@@ -143,7 +152,7 @@ class NoteRenderer {
     /** Pinned pictures (with their ink), text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (t in doc.texts) drawText(canvas, t)
+        for (t in doc.texts) if (t.id != hiddenTextId) drawText(canvas, t)
         for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
     }
 
@@ -263,15 +272,22 @@ class NoteRenderer {
     fun textLayout(t: TextItem): StaticLayout {
         val w = max(1, t.width.toInt())
         layoutCache[t.id]?.let {
-            if (it.text == t.text && it.width == w && it.size == t.size && it.color == t.color) return it.layout
+            if (it.text == t.text && it.spans == t.spans && it.width == w && it.size == t.size && it.color == t.color) {
+                return it.layout
+            }
         }
         textPaint.textSize = t.size
         textPaint.color = t.color
-        val layout = StaticLayout.Builder.obtain(t.text, 0, t.text.length, TextPaint(textPaint), w)
+        val content = RichText.toSpannable(t.text, t.spans)
+        // Settings mirror the on-canvas EditText so text wraps identically in both.
+        val builder = StaticLayout.Builder.obtain(content, 0, content.length, TextPaint(textPaint), w)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
-            .build()
-        layoutCache[t.id] = CachedLayout(t.text, w, t.size, t.color, layout)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
+        val layout = builder.build()
+        layoutCache[t.id] = CachedLayout(t.text, t.spans, w, t.size, t.color, layout)
         return layout
     }
 
@@ -287,13 +303,6 @@ class NoteRenderer {
         canvas.translate(t.x, t.y)
         layout.draw(canvas)
         canvas.restore()
-    }
-
-    /** Natural (unwrapped) width for a new text box, capped to a sensible maximum. */
-    fun preferredTextWidth(text: String, size: Float): Float {
-        textPaint.textSize = size
-        val widest = text.split('\n').maxOfOrNull { textPaint.measureText(it) } ?: 0f
-        return min(max(widest + size * 0.5f, size * 2f), MAX_TEXT_WIDTH)
     }
 
     // ---------------------------------------------------------------- bounds & thumbnails

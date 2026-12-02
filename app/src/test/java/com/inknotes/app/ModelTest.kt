@@ -6,6 +6,8 @@ import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.SpanKind
+import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
@@ -139,5 +141,21 @@ class ModelTest {
         assertTrue(doc.strokes[1] === anchored)                   // local coords unchanged
         assertEquals(100f, doc.images[0].x, 0f)
         assertEquals(-49f, doc.texts[0].y, 0f)
+    }
+
+    @Test
+    fun richTextSpansRoundTripAndAreClipped() {
+        val doc = NoteDocument.create(id = "n")
+        val spans = listOf(
+            TextSpan(0, 5, SpanKind.BOLD),
+            TextSpan(0, 11, SpanKind.SIZE, "32"),
+            TextSpan(6, 11, SpanKind.FONT, "serif"),
+            TextSpan(6, 11, SpanKind.COLOR, (-16776961).toString()),
+            TextSpan(2, 99, SpanKind.UNDERLINE),   // past the end: clipped on load
+        )
+        doc.texts += TextItem("t", 0f, 0f, 300f, "Hello world", 0, 18f, spans)
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc)).texts.single()
+        assertEquals(spans.dropLast(1), back.spans.dropLast(1))
+        assertEquals(TextSpan(2, 11, SpanKind.UNDERLINE), back.spans.last())
     }
 }

@@ -1,0 +1,316 @@
+package com.inknotes.app.ui
+
+import android.content.Context
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.util.TypedValue
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.PopupMenu
+import com.google.android.material.button.MaterialButton
+import com.inknotes.app.R
+import com.inknotes.app.canvas.NoteCanvasView
+import com.inknotes.app.canvas.NoteRenderer
+import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.TextItem
+import com.inknotes.app.text.RichEditText
+import com.inknotes.app.text.RichText
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Opens a text box directly on the canvas where the user tapped, keeps it aligned with the
+ * page while zooming/scrolling, and wires the formatting bar (style, font, size, B/I/U).
+ */
+class TextEditingController(
+    private val context: Context,
+    private val canvas: NoteCanvasView,
+    container: FrameLayout,
+    formatBar: View,
+    /** Called when editing starts/stops or the style at the cursor changes. */
+    private val onStateChanged: () -> Unit,
+) {
+    val editor = RichEditText(context)
+
+    var isEditing = false
+        private set
+
+    /** Style for the next new text box (follows the toolbar when nothing is being edited). */
+    var defaultStyle = RichText.Style()
+        private set
+
+    private var existingId: String? = null
+    private var boxX = 0f
+    private var boxY = 0f
+    private var baseSize = RichText.DEFAULT_SIZE.toFloat()
+    private var baseColor = defaultStyle.color
+
+    private val styleButton: MaterialButton = formatBar.findViewById(R.id.text_style)
+    private val fontButton: MaterialButton = formatBar.findViewById(R.id.text_font)
+    private val sizeButton: MaterialButton = formatBar.findViewById(R.id.text_size)
+    private val boldButton: MaterialButton = formatBar.findViewById(R.id.text_bold)
+    private val italicButton: MaterialButton = formatBar.findViewById(R.id.text_italic)
+    private val underlineButton: MaterialButton = formatBar.findViewById(R.id.text_underline)
+    private val doneButton: MaterialButton = formatBar.findViewById(R.id.text_done)
+
+    private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+    init {
+        editor.visibility = View.GONE
+        editor.pivotX = 0f
+        editor.pivotY = 0f
+        container.addView(
+            editor,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        editor.onStyleStateChanged = {
+            refreshFormatBar()
+            onStateChanged()
+            editor.post { ensureCaretVisible() }
+        }
+        editor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isEditing) {
+                reposition()
+                ensureCaretVisible()
+            }
+        }
+        // The keyboard resizes the canvas; keep the cursor in view.
+        canvas.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isEditing) editor.post { ensureCaretVisible() }
+        }
+
+        boldButton.typeface = Typeface.DEFAULT_BOLD
+        italicButton.typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        underlineButton.paintFlags = underlineButton.paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+
+        boldButton.setOnClickListener { update { editor.setBold(boldButton.isChecked) } }
+        italicButton.setOnClickListener { update { editor.setItalic(italicButton.isChecked) } }
+        underlineButton.setOnClickListener { update { editor.setUnderline(underlineButton.isChecked) } }
+        styleButton.setOnClickListener { showHeadingMenu() }
+        fontButton.setOnClickListener { showFontMenu() }
+        sizeButton.setOnClickListener { showSizeMenu() }
+        doneButton.setOnClickListener { finish() }
+        refreshFormatBar()
+    }
+
+    /** Current style shown in the toolbar. */
+    val currentStyle: RichText.Style get() = if (isEditing) editor.typingStyle else defaultStyle
+
+    /** Apply a formatting change to the editor, or to the default style if not editing. */
+    private inline fun update(editing: () -> Unit) {
+        if (isEditing) {
+            editing()
+            editor.requestFocus()
+        } else {
+            // Not editing: the buttons set the style for the next text box.
+            defaultStyle = defaultStyle.copy(
+                bold = boldButton.isChecked,
+                italic = italicButton.isChecked,
+                underline = underlineButton.isChecked,
+            )
+            refreshFormatBar()
+            onStateChanged()
+        }
+    }
+
+    fun setColor(color: Int) {
+        if (isEditing) editor.setColor(color) else defaultStyle = defaultStyle.copy(color = color)
+        refreshFormatBar()
+        onStateChanged()
+    }
+
+    private fun setSize(size: Int) {
+        if (isEditing) editor.setSize(size) else defaultStyle = defaultStyle.copy(size = size)
+        refreshFormatBar(); onStateChanged()
+    }
+
+    private fun setFont(font: RichText.Font) {
+        if (isEditing) editor.setFont(font) else defaultStyle = defaultStyle.copy(font = font)
+        refreshFormatBar(); onStateChanged()
+    }
+
+    private fun setHeading(h: RichText.Heading) {
+        if (isEditing) editor.setHeading(h) else defaultStyle = defaultStyle.copy(size = h.size, bold = h.bold)
+        refreshFormatBar(); onStateChanged()
+    }
+
+    // ------------------------------------------------------------------ start / finish
+
+    /**
+     * Open the editor: on [existing] (cursor placed near the tap at pageX/pageY), or as a new
+     * box whose top-left is at the tap.
+     */
+    fun start(existing: TextItem?, pageX: Float, pageY: Float) {
+        if (isEditing) finish()
+        val doc = canvas.document ?: return
+        val layout = doc.layout
+
+        existingId = existing?.id
+        if (existing != null) {
+            boxX = existing.x
+            boxY = existing.y
+            baseSize = existing.size
+            baseColor = existing.color
+        } else {
+            boxX = pageX
+            // Centre the first line on the tap.
+            boxY = pageY - defaultStyle.size * 0.6f
+            baseSize = defaultStyle.size.toFloat()
+            baseColor = defaultStyle.color
+        }
+
+        // Keep the box on the sheet in page mode (and at a readable width).
+        val minBox = 160f
+        var maxWidth: Float = if (layout.isPaged) {
+            val rightLimit = layout.width - PAGE_SIDE_MARGIN
+            if (existing == null) boxX = boxX.coerceIn(PAGE_SIDE_MARGIN, max(PAGE_SIDE_MARGIN, rightLimit - minBox))
+            max(rightLimit - boxX, minBox)
+        } else {
+            MAX_INFINITE_WIDTH
+        }
+        if (existing != null) maxWidth = max(maxWidth, existing.width)
+
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_PX, baseSize)
+        editor.setTextColor(baseColor)
+        editor.maxWidth = maxWidth.toInt()
+        editor.minWidth = (baseSize * 2f).toInt()
+        editor.baseStyle = RichText.Style(size = baseSize.toInt(), color = baseColor)
+        editor.load(existing?.let { RichText.toSpannable(it.text, it.spans) } ?: "")
+        editor.typingStyle = defaultStyle
+        editor.hint = if (existing == null) context.getString(R.string.text_hint) else null
+
+        isEditing = true
+        canvas.textEditing = true
+        canvas.hideTextWhileEditing(existing?.id)
+        editor.visibility = View.VISIBLE
+        reposition()
+        editor.requestFocus()
+
+        if (existing != null) {
+            // Place the cursor where the user tapped once the layout exists.
+            editor.post {
+                val off = editor.getOffsetForPosition(pageX - existing.x, pageY - existing.y)
+                    .coerceIn(0, editor.length())
+                editor.setSelection(off)
+            }
+        } else {
+            editor.setSelection(0)
+        }
+        showKeyboard()
+        refreshFormatBar()
+        onStateChanged()
+    }
+
+    /** Commit the edit to the note and close the editor. */
+    fun finish() {
+        if (!isEditing) return
+        isEditing = false
+        val content = editor.text ?: SpannableString("")
+        val text = content.toString().trimEnd()
+        val spans = RichText.fromSpanned(content, text.length)
+        // +1 so the canvas never wraps a line the editor kept on one line.
+        val width = ((editor.layout?.width ?: editor.width).toFloat() + 1f).coerceAtLeast(1f)
+        defaultStyle = editor.typingStyle
+
+        hideKeyboard()
+        editor.clearFocus()
+        editor.visibility = View.GONE
+        canvas.textEditing = false
+        canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor)
+        existingId = null
+        refreshFormatBar()
+        onStateChanged()
+    }
+
+    // ------------------------------------------------------------------ layout on the canvas
+
+    /** Align the editor with the page (called whenever zoom/scroll changes). */
+    fun reposition() {
+        if (!isEditing) return
+        val z = canvas.zoom
+        editor.scaleX = z
+        editor.scaleY = z
+        editor.translationX = canvas.pageToScreenX(boxX)
+        editor.translationY = canvas.pageToScreenY(boxY)
+        canvas.editBox = RectF(boxX, boxY, boxX + editor.width, boxY + max(editor.height, 1))
+    }
+
+    private fun ensureCaretVisible() {
+        if (!isEditing) return
+        val layout = editor.layout ?: return
+        val sel = editor.selectionEnd.coerceIn(0, editor.length())
+        val line = layout.getLineForOffset(sel)
+        val x = boxX + layout.getPrimaryHorizontal(sel)
+        canvas.ensureVisible(
+            x - 8f, boxY + layout.getLineTop(line),
+            x + 8f, boxY + layout.getLineBottom(line) + 8f,
+        )
+    }
+
+    private fun showKeyboard() {
+        editor.post {
+            editor.requestFocus()
+            imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun hideKeyboard() {
+        imm.hideSoftInputFromWindow(editor.windowToken, 0)
+    }
+
+    // ------------------------------------------------------------------ format bar
+
+    fun refreshFormatBar() {
+        val st = currentStyle
+        boldButton.isChecked = st.bold
+        italicButton.isChecked = st.italic
+        underlineButton.isChecked = st.underline
+        fontButton.text = context.getString(R.string.dropdown, st.font.label)
+        fontButton.typeface = Typeface.create(st.font.family, Typeface.NORMAL)
+        sizeButton.text = context.getString(R.string.dropdown, st.size.toString())
+        styleButton.text = context.getString(R.string.dropdown, st.heading.label)
+        doneButton.visibility = if (isEditing) View.VISIBLE else View.GONE
+    }
+
+    private fun showHeadingMenu() {
+        val menu = PopupMenu(context, styleButton)
+        RichText.Heading.entries.forEachIndexed { i, h ->
+            val title = SpannableString(h.label)
+            title.setSpan(AbsoluteSizeSpan(min(h.size, 26), true), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (h.bold) title.setSpan(StyleSpan(Typeface.BOLD), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            menu.menu.add(0, i, i, title)
+        }
+        menu.setOnMenuItemClickListener { setHeading(RichText.Heading.entries[it.itemId]); true }
+        menu.show()
+    }
+
+    private fun showFontMenu() {
+        val menu = PopupMenu(context, fontButton)
+        RichText.Font.entries.forEachIndexed { i, f ->
+            val title = SpannableString(f.label)
+            title.setSpan(TypefaceSpan(f.family), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            menu.menu.add(0, i, i, title)
+        }
+        menu.setOnMenuItemClickListener { setFont(RichText.Font.entries[it.itemId]); true }
+        menu.show()
+    }
+
+    private fun showSizeMenu() {
+        val menu = PopupMenu(context, sizeButton)
+        RichText.SIZES.forEachIndexed { i, size -> menu.menu.add(0, i, i, size.toString()) }
+        menu.setOnMenuItemClickListener { setSize(RichText.SIZES[it.itemId]); true }
+        menu.show()
+    }
+
+    companion object {
+        private const val PAGE_SIDE_MARGIN = PageLayout.PAGE_MARGIN / 2f
+        private const val MAX_INFINITE_WIDTH = NoteRenderer.MAX_TEXT_WIDTH
+    }
+}

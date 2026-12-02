@@ -29,8 +29,6 @@
     <string name="bg_dots">Dots</string>
     <string name="reset_view">Reset zoom</string>
 
-    <string name="add_text">Add text</string>
-    <string name="edit_text">Edit text</string>
     <string name="text_hint">Type here…</string>
 
     <string name="image_import_failed">Couldn’t open that picture</string>
@@ -49,4 +47,13 @@
     <string name="layout_a4_landscape">A4 landscape</string>
     <string name="layout_letter_portrait">Letter portrait</string>
     <string name="layout_letter_landscape">Letter landscape</string>
+
+    <string name="dropdown">%1$s ▾</string>
+    <string name="text_style">Paragraph style</string>
+    <string name="text_font">Font</string>
+    <string name="text_size">Text size</string>
+    <string name="bold">Bold</string>
+    <string name="italic">Italic</string>
+    <string name="underline">Underline</string>
+    <string name="done">Done</string>
 </resources>
