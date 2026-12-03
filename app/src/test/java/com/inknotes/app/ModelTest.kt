@@ -6,6 +6,11 @@ import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.LineStyle
+import com.inknotes.app.model.ShapeGeometry
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.ShapeKind
+import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.SpanKind
 import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.Stroke
@@ -125,7 +130,7 @@ class ModelTest {
     @Test
     fun scalingImageKeepsAspectAndFocus() {
         val img = ImageItem("i", "a.jpg", 0f, 0f, 200f, 100f)
-        Geometry.scaleImageAbout(img, 2f, 100f, 50f, 40f, 6000f)
+        Geometry.scaleBoxAbout(img, 2f, 100f, 50f, 40f, 6000f)
         assertEquals(400f, img.width, 1e-4f)
         assertEquals(200f, img.height, 1e-4f)
         assertEquals(-100f, img.x, 1e-4f)
@@ -230,5 +235,62 @@ class ModelTest {
         assertTrue(TextRanges.fitsContent(101f, 99.6f))
         assertFalse(TextRanges.fitsContent(200f, 99.6f))  // room to spare
         assertFalse(TextRanges.fitsContent(60f, 99.6f))   // wraps
+    }
+
+    @Test
+    fun polygonShapesFillTheUnitBox() {
+        for (kind in ShapeKind.entries) {
+            val pts = ShapeGeometry.polygon(kind) ?: continue
+            assertTrue(kind.name, pts.size >= 6 && pts.size % 2 == 0)
+            val xs = pts.filterIndexed { i, _ -> i % 2 == 0 }
+            val ys = pts.filterIndexed { i, _ -> i % 2 == 1 }
+            assertEquals(kind.name, 0f, xs.min(), 1e-4f)
+            assertEquals(kind.name, 1f, xs.max(), 1e-4f)
+            assertEquals(kind.name, 0f, ys.min(), 1e-4f)
+            assertEquals(kind.name, 1f, ys.max(), 1e-4f)
+        }
+        assertEquals(20, ShapeGeometry.polygon(ShapeKind.STAR)!!.size)
+        assertNull(ShapeGeometry.polygon(ShapeKind.ELLIPSE))
+    }
+
+    @Test
+    fun shapeStyleNeverInvisible() {
+        val none = ShapeStyle(outline = false, fillColor = ShapeStyle.NO_FILL)
+        assertTrue(none.effectiveFor(ShapeKind.ELLIPSE).outline)
+        val filledLine = ShapeStyle(outline = false, fillColor = 0xFFFF0000.toInt())
+        val line = filledLine.effectiveFor(ShapeKind.ARROW)
+        assertTrue(line.outline)
+        assertFalse(line.hasFill)
+        val filled = filledLine.effectiveFor(ShapeKind.STAR)
+        assertFalse(filled.outline)
+        assertTrue(filled.hasFill)
+    }
+
+    @Test
+    fun shapesRoundTripAndMove() {
+        val doc = NoteDocument.create(id = "n")
+        val style = ShapeStyle(false, 0xFF1E60D6.toInt(), 7f, LineStyle.DOTTED, 0xFFFFF59D.toInt())
+        doc.shapes += ShapeItem("s1", ShapeKind.HEXAGON, 10f, 20f, 100f, 60f, style, pinned = true, rotation = 30f)
+        doc.shapes += ShapeItem("s2", ShapeKind.ARROW, 0f, 0f, 200f, 40f)
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc))
+        assertEquals(doc.shapes, back.shapes)
+        assertFalse(back.isEmpty)
+
+        Geometry.translateContent(back, 5f, -5f)
+        assertEquals(15f, back.shapes[0].x)
+        assertEquals(15f, back.shapes[0].y)
+
+        val sh = back.shapes[1]
+        Geometry.scaleBoxAbout(sh, 0.5f, 0f, 0f, 1f, 1000f)
+        assertEquals(100f, sh.width)
+        assertEquals(20f, sh.height)
+    }
+
+    @Test
+    fun unknownShapeKindsAreSkipped() {
+        val doc = NoteDocument.create(id = "n")
+        doc.shapes += ShapeItem("s1", ShapeKind.STAR, 0f, 0f, 50f, 50f)
+        val json = NoteSerializer.toJson(doc).replace("\"STAR\"", "\"CLOUD\"")
+        assertTrue(NoteSerializer.fromJson(json).shapes.isEmpty())
     }
 }

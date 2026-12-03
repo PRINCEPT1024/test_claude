@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -39,7 +40,11 @@ import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.LineStyle
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.ShapeKind
+import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +63,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var swatchRow: LinearLayout
     private lateinit var sizeSlider: Slider
     private lateinit var textFormatBar: View
+    private lateinit var shapeBar: View
+    private lateinit var shapeTarget: MaterialButtonToggleGroup
+    private lateinit var shapeFillButton: MaterialButton
+    private lateinit var shapeLineStyleButton: MaterialButton
     private lateinit var textController: TextEditingController
 
     private var doc: NoteDocument? = null
@@ -74,6 +83,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private var penWidth = 3f
     private var highlighterWidth = 22f
     private var eraserRadius = 12f
+
+    /** Style for the next new shape: the last one chosen, remembered between sessions. */
+    private var shapeStyle = ShapeStyle()
 
     private val bitmapCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 4).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
@@ -140,6 +152,13 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         swatchRow = findViewById(R.id.swatches)
         sizeSlider = findViewById(R.id.size_slider)
         textFormatBar = findViewById(R.id.text_format_bar)
+        shapeBar = findViewById(R.id.shape_bar)
+        shapeTarget = findViewById(R.id.shape_target)
+        shapeFillButton = findViewById(R.id.shape_target_fill)
+        shapeLineStyleButton = findViewById(R.id.shape_line_style)
+        shapeStyle = loadShapeStyle()
+        shapeTarget.addOnButtonCheckedListener { _, _, isChecked -> if (isChecked) refreshOptionsBar() }
+        shapeLineStyleButton.setOnClickListener { showLineStyleMenu() }
         textController = TextEditingController(
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
@@ -153,6 +172,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         setupToolButtons()
         sizeSlider.addOnChangeListener { _, value, fromUser ->
             if (!fromUser) return@addOnChangeListener
+            if (selectedShape() != null) {
+                // Dragging the slider is one undo step.
+                restyleShape(merge = true) { it.copy(outlineWidth = value) }
+                return@addOnChangeListener
+            }
             when (canvasView.tool) {
                 Tool.PEN -> penWidth = value
                 Tool.HIGHLIGHTER -> highlighterWidth = value
@@ -201,43 +225,73 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
         group.check(R.id.tool_pen)
         findViewById<MaterialButton>(R.id.tool_image).setOnClickListener { insertImage() }
+        findViewById<MaterialButton>(R.id.tool_shape).setOnClickListener { insertShape() }
         refreshOptionsBar()
     }
 
     private var shownPalette: IntArray? = null
 
+    private fun selectedShape(): ShapeItem? = if (textController.isEditing) null else canvasView.selectedShape()
+
+    private val shapeFillTarget: Boolean get() = shapeTarget.checkedButtonId == R.id.shape_target_fill
+
     private fun refreshOptionsBar() {
         val tool = canvasView.tool
-        // The text bar shows for the Text tool, while typing, and when a text box is selected.
-        val textMode = tool == Tool.TEXT || textController.isActive
-        optionsBar.isVisible = tool != Tool.SELECT || textMode
-        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode
+        // A selected shape shows its style; otherwise the text bar shows for the Text tool,
+        // while typing, and when a text box is selected.
+        val shape = selectedShape()
+        val shapeMode = shape != null
+        val textMode = !shapeMode && (tool == Tool.TEXT || textController.isActive)
+        optionsBar.isVisible = tool != Tool.SELECT || textMode || shapeMode
+        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode
         // Text uses the size menu in the format bar instead of the slider.
         sizeSlider.isVisible = !textMode
         textFormatBar.isVisible = textMode
+        shapeBar.isVisible = shapeMode
 
-        val (from, to, value) = when (tool) {
-            Tool.PEN -> Triple(1f, 20f, penWidth)
-            Tool.HIGHLIGHTER -> Triple(8f, 48f, highlighterWidth)
-            Tool.ERASER -> Triple(4f, 60f, eraserRadius)
-            Tool.TEXT -> Triple(1f, 20f, penWidth) // slider hidden for text
-            Tool.SELECT -> Triple(1f, 20f, penWidth)
+        val (from, to, value) = when {
+            shape != null -> Triple(1f, 24f, shape.style.outlineWidth)
+            tool == Tool.PEN -> Triple(1f, 20f, penWidth)
+            tool == Tool.HIGHLIGHTER -> Triple(8f, 48f, highlighterWidth)
+            tool == Tool.ERASER -> Triple(4f, 60f, eraserRadius)
+            else -> Triple(1f, 20f, penWidth) // slider hidden for text and select
         }
-        sizeSlider.valueFrom = from
-        sizeSlider.valueTo = to
+        sizeSlider.contentDescription = getString(if (shapeMode) R.string.outline_thickness else R.string.size)
+        if (sizeSlider.valueFrom != from || sizeSlider.valueTo != to) {
+            sizeSlider.valueFrom = from
+            sizeSlider.valueTo = to
+        }
         sizeSlider.stepSize = 1f
-        sizeSlider.value = value.coerceIn(from, to)
+        val v = Math.round(value.coerceIn(from, to)).toFloat()
+        if (sizeSlider.value != v) sizeSlider.value = v
 
-        val colors = if (tool == Tool.HIGHLIGHTER && !textMode) HIGHLIGHTER_COLORS else PEN_COLORS
-        val current = when {
-            textMode -> textController.currentStyle.color
-            tool == Tool.HIGHLIGHTER -> highlighterColor
-            else -> penColor
+        val colors: IntArray
+        val current: Int
+        if (shape != null) {
+            // Lines have no inside, and always keep their outline.
+            if (shape.kind.isLine && shapeFillTarget) shapeTarget.check(R.id.shape_target_outline)
+            shapeFillButton.isVisible = !shape.kind.isLine
+            val st = shape.style
+            shapeLineStyleButton.text = getString(R.string.dropdown, getString(lineStyleLabel(st.lineStyle)))
+            if (shapeFillTarget) {
+                colors = FILL_COLORS
+                current = st.fillColor
+            } else {
+                colors = if (shape.kind.isLine) PEN_COLORS else OUTLINE_COLORS
+                current = if (st.outline || shape.kind.isLine) st.outlineColor else NONE
+            }
+        } else {
+            colors = if (tool == Tool.HIGHLIGHTER && !textMode) HIGHLIGHTER_COLORS else PEN_COLORS
+            current = when {
+                textMode -> textController.currentStyle.color
+                tool == Tool.HIGHLIGHTER -> highlighterColor
+                else -> penColor
+            }
         }
         if (shownPalette === colors) {
             // Same palette: just move the selection ring (cheap; runs while typing).
             for (i in 0 until swatchRow.childCount) {
-                (swatchRow.getChildAt(i) as? SwatchView)?.let { it.chosen = it.color == ColorUtils.setAlphaComponent(current, 255) }
+                (swatchRow.getChildAt(i) as? SwatchView)?.let { it.chosen = it.color == current }
             }
             return
         }
@@ -246,11 +300,18 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val size = resources.getDimensionPixelSize(R.dimen.swatch_size)
         val margin = resources.getDimensionPixelSize(R.dimen.swatch_margin)
         for (c in colors) {
-            val v = SwatchView(this, ColorUtils.setAlphaComponent(c, 255), c == current)
+            val v = SwatchView(this, c, c == current)
             v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = margin }
-            v.contentDescription = getString(R.string.color_swatch)
+            v.contentDescription = getString(
+                when {
+                    c != NONE -> R.string.color_swatch
+                    colors === FILL_COLORS -> R.string.no_fill
+                    else -> R.string.no_outline
+                }
+            )
             v.setOnClickListener {
                 when {
+                    selectedShape() != null -> setShapeColor(c)
                     canvasView.tool == Tool.TEXT || textController.isActive -> textController.setColor(c)
                     canvasView.tool == Tool.HIGHLIGHTER -> highlighterColor = c
                     else -> penColor = c
@@ -260,6 +321,89 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             }
             swatchRow.addView(v)
         }
+    }
+
+    // ------------------------------------------------------------------ shapes
+
+    private fun insertShape() {
+        if (doc == null) return
+        textController.finish()
+        ShapePickerDialog(this) { kind ->
+            canvasView.addShape(kind, if (kind.isLine) shapeStyle.effectiveFor(kind) else shapeStyle)
+            if (!prefs.getBoolean(KEY_SHAPE_HINT_SHOWN, false)) {
+                prefs.edit().putBoolean(KEY_SHAPE_HINT_SHOWN, true).apply()
+                Snackbar.make(canvasView, R.string.hint_pin, Snackbar.LENGTH_LONG).show()
+            }
+        }.show()
+    }
+
+    /** Apply a swatch to the selected shape's outline or fill ([NONE] removes it). */
+    private fun setShapeColor(c: Int) {
+        val shape = selectedShape() ?: return
+        val st = shape.style
+        val next = when {
+            shapeFillTarget -> st.copy(fillColor = c)
+            c == NONE -> st.copy(outline = false)
+            else -> st.copy(outline = true, outlineColor = c)
+        }
+        if (!shape.kind.isLine && !next.outline && !next.hasFill) {
+            Snackbar.make(canvasView, R.string.shape_needs_outline_or_fill, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        restyleShape { next }
+    }
+
+    private fun restyleShape(merge: Boolean = false, change: (ShapeStyle) -> ShapeStyle) {
+        val shape = selectedShape() ?: return
+        canvasView.restyleSelectedShape(merge, change)
+        // The next shape starts with this style (lines only carry the outline settings).
+        val st = shape.style
+        shapeStyle = if (shape.kind.isLine) {
+            shapeStyle.copy(outlineColor = st.outlineColor, outlineWidth = st.outlineWidth, lineStyle = st.lineStyle)
+        } else {
+            st
+        }
+        saveShapeStyle()
+    }
+
+    private fun showLineStyleMenu() {
+        val menu = PopupMenu(this, shapeLineStyleButton)
+        LineStyle.entries.forEachIndexed { i, ls -> menu.menu.add(0, i, i, lineStyleLabel(ls)) }
+        menu.setOnMenuItemClickListener { item ->
+            val ls = LineStyle.entries[item.itemId]
+            restyleShape { it.copy(lineStyle = ls) }
+            refreshOptionsBar()
+            true
+        }
+        menu.show()
+    }
+
+    private fun lineStyleLabel(ls: LineStyle) = when (ls) {
+        LineStyle.SOLID -> R.string.line_solid
+        LineStyle.DASHED -> R.string.line_dashed
+        LineStyle.DOTTED -> R.string.line_dotted
+    }
+
+    private fun loadShapeStyle(): ShapeStyle {
+        val def = ShapeStyle()
+        return ShapeStyle(
+            outline = prefs.getBoolean(KEY_SHAPE_OUTLINE, def.outline),
+            outlineColor = prefs.getInt(KEY_SHAPE_OUTLINE_COLOR, def.outlineColor),
+            outlineWidth = prefs.getFloat(KEY_SHAPE_OUTLINE_WIDTH, def.outlineWidth),
+            lineStyle = runCatching { LineStyle.valueOf(prefs.getString(KEY_SHAPE_LINE_STYLE, null)!!) }
+                .getOrDefault(def.lineStyle),
+            fillColor = prefs.getInt(KEY_SHAPE_FILL, def.fillColor),
+        ).let { if (!it.outline && !it.hasFill) it.copy(outline = true) else it }
+    }
+
+    private fun saveShapeStyle() {
+        prefs.edit()
+            .putBoolean(KEY_SHAPE_OUTLINE, shapeStyle.outline)
+            .putInt(KEY_SHAPE_OUTLINE_COLOR, shapeStyle.outlineColor)
+            .putFloat(KEY_SHAPE_OUTLINE_WIDTH, shapeStyle.outlineWidth)
+            .putString(KEY_SHAPE_LINE_STYLE, shapeStyle.lineStyle.name)
+            .putInt(KEY_SHAPE_FILL, shapeStyle.fillColor)
+            .apply()
     }
 
     private fun applyToolSettings() {
@@ -447,8 +591,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onDocumentChanged() {
         dirty = true
-        // A selected text box may have been restyled (or undone): update the bar.
-        if (textController.isActive && !textController.isEditing) onSelectionChanged()
+        // A selected text box or shape may have been restyled (or undone): update the bars.
+        if ((textController.isActive && !textController.isEditing) || selectedShape() != null) onSelectionChanged()
         autosaveJob?.cancel()
         autosaveJob = lifecycleScope.launch {
             delay(AUTOSAVE_DELAY_MS)
@@ -512,20 +656,29 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
     }
 
-    /** A round color chip. */
+    /** A round colour chip; [NONE] shows a crossed-out chip ("no outline" / "no fill"). */
     private class SwatchView(context: Context, val color: Int, selected: Boolean) : View(context) {
         var chosen = selected
             set(value) { if (field != value) { field = value; invalidate() } }
 
-        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { this.color = this@SwatchView.color }
+        private val density = context.resources.displayMetrics.density
+        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = if (color == NONE) Color.WHITE else ColorUtils.setAlphaComponent(color, 255)
+        }
+        private val slash = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2f * density
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            this.color = Color.rgb(0xE5, 0x39, 0x35)
+        }
         private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 3f * context.resources.displayMetrics.density
+            strokeWidth = 3f * density
             this.color = Color.rgb(0x1E, 0x88, 0xE5)
         }
         private val outline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = 1f * context.resources.displayMetrics.density
+            strokeWidth = 1f * density
             this.color = Color.argb(60, 0, 0, 0)
         }
 
@@ -540,6 +693,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             val r = minOf(width, height) / 2f
             canvas.drawCircle(cx, cy, r * 0.62f, fill)
             canvas.drawCircle(cx, cy, r * 0.62f, outline)
+            if (color == NONE) {
+                val d = r * 0.62f * 0.7071f
+                canvas.drawLine(cx - d, cy + d, cx + d, cy - d, slash)
+            }
             if (chosen) canvas.drawCircle(cx, cy, r * 0.88f, ring)
         }
     }
@@ -550,6 +707,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
         private const val KEY_DEFAULT_LAYOUT = "default_layout"
+        private const val KEY_SHAPE_HINT_SHOWN = "shape_hint_shown"
+        private const val KEY_SHAPE_OUTLINE = "shape_outline"
+        private const val KEY_SHAPE_OUTLINE_COLOR = "shape_outline_color"
+        private const val KEY_SHAPE_OUTLINE_WIDTH = "shape_outline_width"
+        private const val KEY_SHAPE_LINE_STYLE = "shape_line_style"
+        private const val KEY_SHAPE_FILL = "shape_fill"
         private const val AUTOSAVE_DELAY_MS = 1500L
         private const val THUMB_W = 480
         private const val THUMB_H = 360
@@ -559,6 +722,16 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             Color.rgb(0x2E, 0x9D, 0x4F), Color.rgb(0xF5, 0x7C, 0x00), Color.rgb(0x8E, 0x24, 0xAA),
             Color.rgb(0x6D, 0x4C, 0x41), Color.rgb(0x9E, 0x9E, 0x9E),
         )
+        /** "No colour" swatch: no outline / no fill. */
+        const val NONE = ShapeStyle.NO_FILL
+
+        val OUTLINE_COLORS = intArrayOf(NONE) + PEN_COLORS
+        val FILL_COLORS = intArrayOf(
+            NONE,
+            Color.WHITE, Color.rgb(0xEE, 0xEE, 0xEE), Color.rgb(0xFF, 0xF5, 0x9D), Color.rgb(0xC8, 0xE6, 0xC9),
+            Color.rgb(0xBB, 0xDE, 0xFB), Color.rgb(0xF8, 0xBB, 0xD0), Color.rgb(0xFF, 0xE0, 0xB2),
+            Color.rgb(0xE1, 0xBE, 0xE7),
+        ) + PEN_COLORS
         val HIGHLIGHTER_COLORS = intArrayOf(
             Color.argb(0x66, 0xFF, 0xEB, 0x3B), Color.argb(0x66, 0x76, 0xFF, 0x03),
             Color.argb(0x66, 0x40, 0xC4, 0xFF), Color.argb(0x66, 0xFF, 0x40, 0x81),

@@ -36,7 +36,8 @@ fun interface BitmapProvider {
  * Draws note content in page coordinates. The caller sets up the page->screen transform.
  *
  * Layer order (bottom to top):
- *   paper -> pinned pictures (+ ink written on them) -> text -> free ink -> unpinned pictures (+ their ink)
+ *   paper -> pinned pictures (+ ink written on them) -> pinned shapes -> pinned text -> free ink
+ *   -> unpinned pictures (+ their ink) -> unpinned shapes -> unpinned text
  *
  * Unpinned pictures float above everything so they can be grabbed and arranged; once pinned
  * they sink into the page and can be written over.
@@ -58,6 +59,7 @@ class NoteRenderer {
     private val linePaint = Paint().apply { color = lineColor; strokeWidth = 0f }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val tmpRect = RectF()
+    private val shapePainter = ShapePainter()
 
     val deskColor = Color.rgb(0xE4, 0xE6, 0xEA)
     private val shadowPaint = Paint().apply { color = Color.argb(40, 0, 0, 0) }
@@ -155,6 +157,7 @@ class NoteRenderer {
     /** Pinned pictures (with their ink), pinned text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (sh in doc.shapes) if (sh.pinned) shapePainter.draw(canvas, sh)
         for (t in doc.texts) if (t.pinned && t.id != hiddenTextId) drawText(canvas, t)
         for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
     }
@@ -178,9 +181,10 @@ class NoteRenderer {
         return doc.layout.pageIndexAt(b.bottom - 1f) + 1
     }
 
-    /** Unpinned pictures and text boxes, which float above the page (text on top). */
+    /** Unpinned pictures, shapes and text boxes, which float above the page (text on top). */
     fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (!img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (sh in doc.shapes) if (!sh.pinned) shapePainter.draw(canvas, sh)
         for (t in doc.texts) if (!t.pinned && t.id != hiddenTextId) drawText(canvas, t)
     }
 
@@ -358,6 +362,11 @@ class NoteRenderer {
         for (t in doc.texts) {
             val b = Geometry.rotatedBounds(t.x, t.y, t.width, textHeight(t), t.rotation)
             add(b[0], b[1], b[2], b[3])
+        }
+        for (sh in doc.shapes) {
+            val b = Geometry.rotatedBounds(sh.x, sh.y, sh.width, sh.height, sh.rotation)
+            val m = sh.style.outlineWidth / 2f
+            add(b[0] - m, b[1] - m, b[2] + m, b[3] + m)
         }
         for (s in doc.strokes) {
             if (s.anchorId != null) continue

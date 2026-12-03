@@ -16,11 +16,15 @@ import android.view.View
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.inknotes.app.R
+import com.inknotes.app.model.BoxObject
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.PageObject
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.ShapeKind
+import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
@@ -38,7 +42,7 @@ enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, TEXT }
  * Infinite (or paged), zoomable note page that accepts ink (stylus or finger), text boxes
  * and pictures.
  *
- * Pictures and text boxes are "page objects" and behave the same way:
+ * Pictures, shapes and text boxes are "page objects" and behave the same way:
  *  - Unpinned objects float above the page. Tap to select; drag to move; use the handles to
  *    resize (pictures: width, height or both freely; text: wrap width) and rotate (free
  *    handle above the box, or the 90° button); pinch with two fingers to rotate (and, for
@@ -266,18 +270,18 @@ class NoteCanvasView @JvmOverloads constructor(
     // ------------------------------------------------------------------ page objects
 
     private fun objW(o: PageObject): Float = when (o) {
-        is ImageItem -> o.width
+        is BoxObject -> o.width
         is TextItem -> o.width
         else -> 0f
     }
 
     private fun objH(o: PageObject): Float = when (o) {
-        is ImageItem -> o.height
+        is BoxObject -> o.height
         is TextItem -> renderer.textHeight(o)
         else -> 0f
     }
 
-    private fun findObject(d: NoteDocument, id: String?): PageObject? = d.image(id) ?: d.text(id)
+    private fun findObject(d: NoteDocument, id: String?): PageObject? = d.image(id) ?: d.shape(id) ?: d.text(id)
 
     /** The selected (always unpinned) object, if any. */
     private fun selectedObject(): PageObject? {
@@ -303,9 +307,10 @@ class NoteCanvasView @JvmOverloads constructor(
         return p[0] >= -slop && p[1] >= -slop && p[0] <= w + slop && p[1] <= h + slop
     }
 
-    /** Floating objects from bottom to top (text above pictures). */
+    /** Floating objects from bottom to top (pictures, then shapes, then text). */
     private fun floatingObjects(d: NoteDocument): List<PageObject> =
-        d.images.filter { !it.pinned } + d.texts.filter { !it.pinned && it.id != renderer.hiddenTextId }
+        d.images.filter { !it.pinned } + d.shapes.filter { !it.pinned } +
+            d.texts.filter { !it.pinned && it.id != renderer.hiddenTextId }
 
     // ------------------------------------------------------------------ selection & history
 
@@ -339,6 +344,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val strokes: List<Stroke>,
         val images: List<ImageItem>,
         val texts: List<TextItem>,
+        val shapes: List<ShapeItem>,
         val layout: PageLayout,
     )
 
@@ -347,10 +353,17 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun snapshot(): Snapshot {
         val d = document!!
-        return Snapshot(d.strokes.toList(), d.images.map { it.copy() }, d.texts.map { it.copy() }, d.layout)
+        return Snapshot(
+            d.strokes.toList(), d.images.map { it.copy() }, d.texts.map { it.copy() },
+            d.shapes.map { it.copy() }, d.layout,
+        )
     }
 
+    /** Bumped on every history change (used to merge a run of style edits into one undo). */
+    private var historyVersion = 0
+
     private fun pushUndo(s: Snapshot = snapshot()) {
+        historyVersion++
         undoStack.addLast(s)
         while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
         redoStack.clear()
@@ -362,6 +375,8 @@ class NoteCanvasView @JvmOverloads constructor(
         d.strokes.clear(); d.strokes.addAll(s.strokes)
         d.images.clear(); s.images.mapTo(d.images) { it.copy() }
         d.texts.clear(); s.texts.mapTo(d.texts) { it.copy() }
+        d.shapes.clear(); s.shapes.mapTo(d.shapes) { it.copy() }
+        historyVersion++
         val layoutChanged = d.layout != s.layout
         d.layout = s.layout
         if (selectedObject() == null) selectedId = null
@@ -413,31 +428,77 @@ class NoteCanvasView @JvmOverloads constructor(
 
     // ------------------------------------------------------------------ public editing API
 
+    /**
+     * Centre a w×h box in the viewport. In page mode it is shrunk to fit inside the margins
+     * and kept on the sheet. Returns (x, y, w, h).
+     */
+    private fun placeBox(d: NoteDocument, w0: Float, h0: Float): FloatArray {
+        var (cx, cy) = viewportCenter()
+        var w = w0
+        var h = h0
+        val layout = d.layout
+        if (layout.isPaged) {
+            val f = min(
+                1f,
+                min((layout.width - 2 * PageLayout.PAGE_MARGIN) / w, (layout.height - 2 * PageLayout.PAGE_MARGIN) / h),
+            )
+            w *= f; h *= f
+            val page = layout.pageIndexAt(cy).coerceIn(0, pageCount - 1)
+            cx = cx.coerceIn(w / 2f, layout.width - w / 2f)
+            cy = cy.coerceIn(layout.pageTop(page) + h / 2f, layout.pageTop(page) + layout.height - h / 2f)
+        }
+        return floatArrayOf(cx - w / 2f, cy - h / 2f, w, h)
+    }
+
     /** Insert a picture centred in the current viewport, unpinned and selected. */
     fun addImage(fileName: String, pixelWidth: Int, pixelHeight: Int) {
         val d = document ?: return
         pushUndo()
-        var (cx, cy) = viewportCenter()
-        var w = min(viewportPageWidth() * 0.6f, max(pixelWidth / density, 120f))
-        val layout = d.layout
-        if (layout.isPaged) {
-            w = min(w, layout.width - 2 * PageLayout.PAGE_MARGIN)
-            val page = layout.pageIndexAt(cy).coerceIn(0, pageCount - 1)
-            cx = cx.coerceIn(w / 2f, layout.width - w / 2f)
-            cy = cy.coerceIn(layout.pageTop(page) + PageLayout.PAGE_MARGIN, layout.pageTop(page) + layout.height)
-        }
-        var h = w * pixelHeight / max(1, pixelWidth)
-        if (layout.isPaged && h > layout.height - 2 * PageLayout.PAGE_MARGIN) {
-            h = layout.height - 2 * PageLayout.PAGE_MARGIN
-            w = h * max(1, pixelWidth) / max(1, pixelHeight)
-        }
-        if (layout.isPaged) {
-            val page = layout.pageIndexAt(cy).coerceIn(0, pageCount - 1)
-            cy = cy.coerceIn(layout.pageTop(page) + h / 2f, layout.pageTop(page) + layout.height - h / 2f)
-        }
-        val img = ImageItem(newId(), fileName, cx - w / 2f, cy - h / 2f, w, h, pinned = false)
+        val w = min(viewportPageWidth() * 0.6f, max(pixelWidth / density, 120f))
+        val h = w * pixelHeight / max(1, pixelWidth)
+        val b = placeBox(d, w, h)
+        val img = ImageItem(newId(), fileName, b[0], b[1], b[2], b[3], pinned = false)
         d.images += img
         selectedId = img.id
+        changed(rebuildBase = false)
+    }
+
+    /** Insert a shape centred in the current viewport, unpinned and selected. */
+    fun addShape(kind: ShapeKind, style: ShapeStyle) {
+        val d = document ?: return
+        cancelGesture()
+        pushUndo()
+        val b = if (kind.isLine) {
+            placeBox(d, min(viewportPageWidth() * 0.5f, 260f), MIN_OBJECT_SIZE)
+        } else {
+            val size = min(viewportPageWidth() * 0.35f, 180f)
+            placeBox(d, size, size)
+        }
+        val shape = ShapeItem(newId(), kind, b[0], b[1], b[2], b[3], style, pinned = false)
+        d.shapes += shape
+        selectedId = shape.id
+        changed(rebuildBase = false)
+    }
+
+    /** The selected shape, if any. */
+    fun selectedShape(): ShapeItem? = selectedObject() as? ShapeItem
+
+    private var styleMergeKey: String? = null
+    private var styleMergeVersion = -1
+
+    /**
+     * Change the selected shape's style (undoable). With [merge], a run of such changes (e.g.
+     * dragging the thickness slider) becomes a single undo step.
+     */
+    fun restyleSelectedShape(merge: Boolean = false, change: (ShapeStyle) -> ShapeStyle) {
+        val sh = selectedShape() ?: return
+        val newStyle = change(sh.style)
+        if (newStyle == sh.style) return
+        val key = if (merge) sh.id else null
+        if (key == null || key != styleMergeKey || styleMergeVersion != historyVersion) pushUndo()
+        styleMergeKey = key
+        styleMergeVersion = historyVersion
+        sh.style = newStyle
         changed(rebuildBase = false)
     }
 
@@ -493,6 +554,7 @@ class NoteCanvasView @JvmOverloads constructor(
         d.images.removeAll { it.id == id }
         d.strokes.removeAll { it.anchorId == id }
         d.texts.removeAll { it.id == id }
+        d.shapes.removeAll { it.id == id }
         selectedId = null
         changed()
     }
@@ -529,6 +591,7 @@ class NoteCanvasView @JvmOverloads constructor(
         when (o) {
             is ImageItem -> { d.images.remove(o); d.images.add(o) }
             is TextItem -> { d.texts.remove(o); d.texts.add(o) }
+            is ShapeItem -> { d.shapes.remove(o); d.shapes.add(o) }
         }
         selectedId = if (pinned) null else o.id
         changed()
@@ -677,14 +740,15 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     private fun pinnedObjects(d: NoteDocument): List<PageObject> =
-        d.images.filter { it.pinned } + d.texts.filter { it.pinned && it.id != renderer.hiddenTextId }
+        d.images.filter { it.pinned } + d.shapes.filter { it.pinned } +
+            d.texts.filter { it.pinned && it.id != renderer.hiddenTextId }
 
     /** Screen centre of an object's pin badge, or null when it is too small to show one. */
     private fun badgeScreen(o: PageObject): FloatArray? {
         val w = objW(o)
         val h = objH(o)
         return when (o) {
-            is ImageItem -> {
+            is BoxObject -> {
                 if (w * scale < badgeRadius * 4 || h * scale < badgeRadius * 4) return null
                 val inset = (badgeRadius + 6f * density) / scale
                 localToScreen(o, w - inset, inset, FloatArray(2))
@@ -713,8 +777,12 @@ class NoteCanvasView @JvmOverloads constructor(
     private enum class Handle { ROTATE, DELETE, PIN, EDIT, RESIZE_BOTH, ROTATE_90, RESIZE_W, RESIZE_H }
 
     /** Handles in hit-test priority order. */
-    private fun handlesFor(o: PageObject): List<Handle> = when (o) {
-        is ImageItem -> listOf(
+    private fun handlesFor(o: PageObject): List<Handle> = when {
+        // Lines only have a length; their height is just a touch target.
+        o is ShapeItem && o.kind.isLine -> listOf(
+            Handle.ROTATE, Handle.DELETE, Handle.PIN, Handle.ROTATE_90, Handle.RESIZE_W,
+        )
+        o is BoxObject -> listOf(
             Handle.ROTATE, Handle.DELETE, Handle.PIN, Handle.RESIZE_BOTH,
             Handle.ROTATE_90, Handle.RESIZE_W, Handle.RESIZE_H,
         )
@@ -1130,9 +1198,9 @@ class NoteCanvasView @JvmOverloads constructor(
                 val tl = Geometry.rotateBoxAbout(o.x, o.y, objW(o), objH(o), delta, fx, fy)
                 o.x = tl[0]; o.y = tl[1]
                 o.rotation = Geometry.normalizeDegrees(o.rotation + delta)
-                // Pinch scales pictures (keeping their proportions).
-                if (o is ImageItem && lastSpan > 0f) {
-                    Geometry.scaleImageAbout(o, f[2] / lastSpan, fx, fy, MIN_OBJECT_SIZE, MAX_OBJECT_SIZE)
+                // Pinch scales pictures and shapes (keeping their proportions).
+                if (o is BoxObject && lastSpan > 0f) {
+                    Geometry.scaleBoxAbout(o, f[2] / lastSpan, fx, fy, MIN_OBJECT_SIZE, MAX_OBJECT_SIZE)
                 }
                 o.x += (f[0] - lastFocusX) / scale
                 o.y += (f[1] - lastFocusY) / scale
@@ -1174,7 +1242,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val p = local(o, px, py)
         val pad = padPx(o) / scale
         when (o) {
-            is ImageItem -> {
+            is BoxObject -> {
                 var newW = w
                 var newH = h
                 var ax = 0f

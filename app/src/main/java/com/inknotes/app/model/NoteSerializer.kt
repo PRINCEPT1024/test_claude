@@ -58,6 +58,28 @@ object NoteSerializer {
         }
         root.put("texts", texts)
 
+        val shapes = JSONArray()
+        for (sh in doc.shapes) {
+            val st = sh.style
+            shapes.put(
+                JSONObject()
+                    .put("id", sh.id)
+                    .put("kind", sh.kind.name)
+                    .put("x", sh.x.toDouble())
+                    .put("y", sh.y.toDouble())
+                    .put("w", sh.width.toDouble())
+                    .put("h", sh.height.toDouble())
+                    .put("pinned", sh.pinned)
+                    .put("rot", sh.rotation.toDouble())
+                    .put("outline", st.outline)
+                    .put("lineColor", st.outlineColor)
+                    .put("lineWidth", st.outlineWidth.toDouble())
+                    .put("lineStyle", st.lineStyle.name)
+                    .put("fill", st.fillColor)
+            )
+        }
+        root.put("shapes", shapes)
+
         val strokes = JSONArray()
         for (s in doc.strokes) {
             val o = JSONObject()
@@ -113,6 +135,31 @@ object NoteSerializer {
                     size = o.getDouble("size").toFloat(),
                     spans = readSpans(o.optJSONArray("spans"), o.getString("text").length),
                     pinned = o.optBoolean("pinned", true),
+                    rotation = o.optDouble("rot", 0.0).toFloat(),
+                )
+            }
+        }
+        root.optJSONArray("shapes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                // Skip shapes from a newer version that this one doesn't know.
+                val kind = runCatching { ShapeKind.valueOf(o.getString("kind")) }.getOrNull() ?: continue
+                doc.shapes += ShapeItem(
+                    id = o.getString("id"),
+                    kind = kind,
+                    x = o.getDouble("x").toFloat(),
+                    y = o.getDouble("y").toFloat(),
+                    width = o.getDouble("w").toFloat(),
+                    height = o.getDouble("h").toFloat(),
+                    style = ShapeStyle(
+                        outline = o.optBoolean("outline", true),
+                        outlineColor = o.optInt("lineColor", ShapeStyle().outlineColor),
+                        outlineWidth = o.optDouble("lineWidth", 3.0).toFloat(),
+                        lineStyle = runCatching { LineStyle.valueOf(o.getString("lineStyle")) }
+                            .getOrDefault(LineStyle.SOLID),
+                        fillColor = o.optInt("fill", ShapeStyle.NO_FILL),
+                    ),
+                    pinned = o.optBoolean("pinned", false),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
                 )
             }

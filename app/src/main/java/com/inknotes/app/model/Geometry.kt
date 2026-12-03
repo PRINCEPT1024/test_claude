@@ -243,10 +243,11 @@ object Geometry {
         }
         for (img in doc.images) { img.x += dx; img.y += dy }
         for (t in doc.texts) { t.x += dx; t.y += dy }
+        for (sh in doc.shapes) { sh.x += dx; sh.y += dy }
     }
 
-    /** Scale an image about a fixed point (fx, fy), keeping its aspect ratio. */
-    fun scaleImageAbout(img: ImageItem, factor: Float, fx: Float, fy: Float, minWidth: Float, maxWidth: Float) {
+    /** Scale a picture or shape about a fixed point (fx, fy), keeping its aspect ratio. */
+    fun scaleBoxAbout(img: BoxObject, factor: Float, fx: Float, fy: Float, minWidth: Float, maxWidth: Float) {
         val newW = (img.width * factor).coerceIn(minWidth, maxWidth)
         val f = newW / img.width
         val aspect = img.aspect

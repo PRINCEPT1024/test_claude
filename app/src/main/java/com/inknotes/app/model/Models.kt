@@ -100,19 +100,72 @@ interface PageObject {
     var pinned: Boolean
 }
 
+/** A page object with a free width and height (pictures and shapes). */
+interface BoxObject : PageObject {
+    var width: Float
+    var height: Float
+    val aspect: Float get() = if (width == 0f) 1f else height / width
+}
+
 /** A picture placed on the page. Position/size are in page coordinates. */
 data class ImageItem(
     override val id: String,
     val fileName: String,
     override var x: Float,
     override var y: Float,
-    var width: Float,
-    var height: Float,
+    override var width: Float,
+    override var height: Float,
     override var pinned: Boolean = false,
     override var rotation: Float = 0f,
-) : PageObject {
-    val aspect: Float get() = if (width == 0f) 1f else height / width
+) : BoxObject
+
+/** Basic shapes. Each one fills its box; lines run across the middle of the box. */
+enum class ShapeKind {
+    RECTANGLE, ROUNDED_RECT, ELLIPSE, TRIANGLE, RIGHT_TRIANGLE, DIAMOND,
+    PARALLELOGRAM, PENTAGON, HEXAGON, STAR, LINE, ARROW;
+
+    /** Lines and arrows have no inside: no fill, and the outline can't be turned off. */
+    val isLine: Boolean get() = this == LINE || this == ARROW
 }
+
+enum class LineStyle { SOLID, DASHED, DOTTED }
+
+/**
+ * How a shape is drawn. The outline keeps its colour while switched off, so switching it
+ * back on restores it. [fillColor] 0 means no fill. [outlineWidth] is in page units.
+ */
+data class ShapeStyle(
+    val outline: Boolean = true,
+    val outlineColor: Int = 0xFF212121.toInt(),
+    val outlineWidth: Float = 3f,
+    val lineStyle: LineStyle = LineStyle.SOLID,
+    val fillColor: Int = NO_FILL,
+) {
+    val hasFill: Boolean get() = fillColor != NO_FILL
+
+    /** What is actually drawn for [kind] (lines always have an outline and never a fill). */
+    fun effectiveFor(kind: ShapeKind): ShapeStyle =
+        if (kind.isLine) copy(outline = true, fillColor = NO_FILL)
+        else if (!outline && !hasFill) copy(outline = true)
+        else this
+
+    companion object {
+        const val NO_FILL = 0
+    }
+}
+
+/** A shape placed on the page; behaves like a picture (move, resize, rotate, pin). */
+data class ShapeItem(
+    override val id: String,
+    val kind: ShapeKind,
+    override var x: Float,
+    override var y: Float,
+    override var width: Float,
+    override var height: Float,
+    var style: ShapeStyle = ShapeStyle(),
+    override var pinned: Boolean = false,
+    override var rotation: Float = 0f,
+) : BoxObject
 
 /** Character formatting kinds for rich text. */
 enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR }
@@ -151,9 +204,11 @@ class NoteDocument(
     val strokes: MutableList<Stroke> = mutableListOf(),
     val images: MutableList<ImageItem> = mutableListOf(),
     val texts: MutableList<TextItem> = mutableListOf(),
+    val shapes: MutableList<ShapeItem> = mutableListOf(),
 ) {
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
+    fun shape(id: String?): ShapeItem? = if (id == null) null else shapes.firstOrNull { it.id == id }
 
     /** A copy that is safe to hand to a background thread (strokes are immutable). */
     fun snapshotCopy() = NoteDocument(
@@ -161,9 +216,10 @@ class NoteDocument(
         strokes.toMutableList(),
         images.mapTo(mutableListOf()) { it.copy() },
         texts.mapTo(mutableListOf()) { it.copy() },
+        shapes.mapTo(mutableListOf()) { it.copy() },
     )
 
-    val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty()
+    val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty()
 
     companion object {
         fun create(

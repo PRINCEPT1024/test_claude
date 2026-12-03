@@ -78,6 +78,15 @@
                 android:layout_marginStart="12dp"
                 android:text="@string/insert_image"
                 app:icon="@drawable/ic_image" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tool_shape"
+                style="@style/Widget.Material3.Button.TonalButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="@string/insert_shape"
+                app:icon="@drawable/ic_shapes" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -117,6 +126,57 @@
             android:valueTo="20"
             app:labelBehavior="floating" />
     </LinearLayout>
+
+    <!-- Shape style (shown while a shape is selected): which part the colours apply to,
+         and the outline style. The thickness uses the slider above. -->
+    <HorizontalScrollView
+        android:id="@+id/shape_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp">
+
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/shape_target"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:checkedButton="@id/shape_target_outline"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/shape_target_outline"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/shape_outline"
+                    android:textAllCaps="false" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/shape_target_fill"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/shape_fill"
+                    android:textAllCaps="false" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/shape_line_style"
+                style="@style/FormatDropdown"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/shape_line_style" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <!-- Text formatting (shown for the Text tool / while editing a text box) -->
     <HorizontalScrollView
