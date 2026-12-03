@@ -11,6 +11,7 @@ import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextRanges
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -211,5 +212,23 @@ class ModelTest {
         val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc)).texts.single()
         assertEquals(spans.dropLast(1), back.spans.dropLast(1))
         assertEquals(TextSpan(2, 11, SpanKind.UNDERLINE), back.spans.last())
+    }
+
+    @Test
+    fun wordAtCursorOnlyInsideAWord() {
+        val t = "Hello big world, don't"
+        assertEquals(6 to 9, TextRanges.wordAt(t, 7))      // bi|g
+        assertNull(TextRanges.wordAt(t, 9))               // big| (word edge)
+        assertNull(TextRanges.wordAt(t, 6))               // |big
+        assertNull(TextRanges.wordAt(t, 0))
+        assertNull(TextRanges.wordAt(t, t.length))
+        assertEquals(17 to 22, TextRanges.wordAt(t, 19))  // do|n't keeps the apostrophe
+    }
+
+    @Test
+    fun fitsContentToleratesRounding() {
+        assertTrue(TextRanges.fitsContent(101f, 99.6f))
+        assertFalse(TextRanges.fitsContent(200f, 99.6f))  // room to spare
+        assertFalse(TextRanges.fitsContent(60f, 99.6f))   // wraps
     }
 }

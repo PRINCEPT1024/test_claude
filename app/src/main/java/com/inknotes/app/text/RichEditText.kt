@@ -5,15 +5,23 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Layout
 import android.text.TextWatcher
+import android.graphics.Rect
+import android.view.ActionMode
 import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
 import android.view.inputmethod.EditorInfo
 import androidx.appcompat.widget.AppCompatEditText
 import com.inknotes.app.model.SpanKind
+import com.inknotes.app.model.TextRanges
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Multi-line EditText for the on-canvas text box, with Word-style formatting:
  *  - with a selection, formatting commands change the selected characters;
- *  - with just a cursor, they set the "typing style" used for the next characters typed.
+ *  - with the cursor inside a word, they change that word (and the typing style);
+ *  - otherwise they set the "typing style" used for the next characters typed.
  *
  * It is laid out in page units and scaled by the canvas zoom, so it looks exactly like the
  * text rendered on the canvas.
@@ -35,6 +43,14 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     private var inTextChange = false
     private var insertStart = -1
     private var insertEnd = -1
+
+    /**
+     * The last selection, kept when the system collapses it rather than the user: tapping a
+     * format button closes the Cut/Copy toolbar (or takes focus), which drops the selection
+     * to a cursor at its end. Formatting then still applies to what the user selected.
+     */
+    private var keptStart = -1
+    private var keptEnd = -1
 
     init {
         background = null
@@ -66,16 +82,36 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
                 }
                 insertStart = -1
                 insertEnd = -1
+                keptStart = -1; keptEnd = -1
                 inTextChange = false
                 if (!loading) onStyleStateChanged?.invoke()
             }
         })
+        customSelectionActionModeCallback = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu) = true
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
+            // Runs just before the editor collapses the selection.
+            override fun onDestroyActionMode(mode: ActionMode) = keepSelection()
+        }
         ready = true
+    }
+
+    private fun keepSelection() {
+        if (hasRange()) {
+            keptStart = selectionStart; keptEnd = selectionEnd
+        }
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        if (!focused) keepSelection()
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
     }
 
     /** Replace the content without applying the typing style to it. */
     fun load(content: CharSequence) {
         loading = true
+        keptStart = -1; keptEnd = -1
         setText(content)
         loading = false
     }
@@ -84,6 +120,9 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
         super.onSelectionChanged(selStart, selEnd)
         // While text is being inserted the cursor moves too; keep the typing style then.
         if (!ready || loading || inTextChange) return
+        // A new selection replaces the kept one; a cursor anywhere but where the system
+        // dropped it means the user moved on.
+        if (selStart != selEnd || selEnd != keptEnd) { keptStart = -1; keptEnd = -1 }
         val t = text ?: return
         if (t.isNotEmpty()) typingStyle = RichText.styleAt(t, selStart, selEnd, baseStyle)
         onStyleStateChanged?.invoke()
@@ -95,9 +134,26 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
 
     private fun hasRange(): Boolean = selectionStart in 0 until selectionEnd
 
+    /** The selected (or kept) range, if any. */
+    private fun selectedRange(): Pair<Int, Int>? {
+        val len = text?.length ?: return null
+        val s = min(selectionStart, selectionEnd)
+        val e = max(selectionStart, selectionEnd)
+        if (s in 0 until e) return s to e
+        if (keptStart in 0 until keptEnd && keptEnd <= len) return keptStart to keptEnd
+        return null
+    }
+
+    /** Bring back a selection the system collapsed, so the user sees what was formatted. */
+    private fun restoreSelection(r: Pair<Int, Int>) {
+        if (selectionStart != r.first || selectionEnd != r.second) setSelection(r.first, r.second)
+    }
+
     private fun applyToSelection(kind: SpanKind, value: String?) {
         val t = text ?: return
-        if (hasRange()) RichText.apply(t, selectionStart, selectionEnd, kind, value)
+        val r = selectedRange() ?: TextRanges.wordAt(t, selectionEnd) ?: return
+        RichText.apply(t, r.first, r.second, kind, value)
+        if (selectedRange() == r) restoreSelection(r)
     }
 
     fun setBold(on: Boolean) {
@@ -134,11 +190,13 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     fun setHeading(h: RichText.Heading) {
         val t = text
         if (t != null && t.isNotEmpty()) {
-            val (ps, pe) = RichText.paragraphRange(t, selectionStart.coerceAtLeast(0), selectionEnd.coerceAtLeast(0))
+            val r = selectedRange() ?: (selectionStart.coerceAtLeast(0) to selectionEnd.coerceAtLeast(0))
+            val (ps, pe) = RichText.paragraphRange(t, r.first, r.second)
             if (pe > ps) {
                 RichText.apply(t, ps, pe, SpanKind.SIZE, h.size.toString())
                 RichText.apply(t, ps, pe, SpanKind.BOLD, if (h.bold) "" else null)
             }
+            if (r.first != r.second) restoreSelection(r)
         }
         typingStyle = typingStyle.copy(size = h.size, bold = h.bold)
         onStyleStateChanged?.invoke()

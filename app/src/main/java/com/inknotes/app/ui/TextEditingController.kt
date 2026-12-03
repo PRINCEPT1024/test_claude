@@ -3,7 +3,9 @@ package com.inknotes.app.ui
 import android.content.Context
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Spannable
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.StyleSpan
@@ -19,7 +21,9 @@ import com.inknotes.app.R
 import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.SpanKind
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextRanges
 import com.inknotes.app.text.RichEditText
 import com.inknotes.app.text.RichText
 import kotlin.math.max
@@ -28,6 +32,10 @@ import kotlin.math.min
 /**
  * Opens a text box directly on the canvas where the user tapped, keeps it aligned with the
  * page while zooming/scrolling, and wires the formatting bar (style, font, size, B/I/U).
+ *
+ * The bar formats, in order of priority: the text being edited (selection, word at the
+ * cursor, or the next characters typed); a whole text box selected on the canvas; or the
+ * style of the next new text box.
  */
 class TextEditingController(
     private val context: Context,
@@ -91,9 +99,9 @@ class TextEditingController(
         italicButton.typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
         underlineButton.paintFlags = underlineButton.paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
 
-        boldButton.setOnClickListener { update { editor.setBold(boldButton.isChecked) } }
-        italicButton.setOnClickListener { update { editor.setItalic(italicButton.isChecked) } }
-        underlineButton.setOnClickListener { update { editor.setUnderline(underlineButton.isChecked) } }
+        boldButton.setOnClickListener { setBold(boldButton.isChecked) }
+        italicButton.setOnClickListener { setItalic(italicButton.isChecked) }
+        underlineButton.setOnClickListener { setUnderline(underlineButton.isChecked) }
         styleButton.setOnClickListener { showHeadingMenu() }
         fontButton.setOnClickListener { showFontMenu() }
         sizeButton.setOnClickListener { showSizeMenu() }
@@ -101,46 +109,76 @@ class TextEditingController(
         refreshFormatBar()
     }
 
+    /** A text box selected on the canvas (not being edited): the bar then formats all of it. */
+    private fun selectedBox(): TextItem? = if (isEditing) null else canvas.selectedTextBox()
+
+    /** Is the bar acting on text right now (editing, or a text box is selected)? */
+    val isActive: Boolean get() = isEditing || selectedBox() != null
+
     /** Current style shown in the toolbar. */
-    val currentStyle: RichText.Style get() = if (isEditing) editor.typingStyle else defaultStyle
-
-    /** Apply a formatting change to the editor, or to the default style if not editing. */
-    private inline fun update(editing: () -> Unit) {
-        if (isEditing) {
-            editing()
-            editor.requestFocus()
-        } else {
-            // Not editing: the buttons set the style for the next text box.
-            defaultStyle = defaultStyle.copy(
-                bold = boldButton.isChecked,
-                italic = italicButton.isChecked,
-                underline = underlineButton.isChecked,
-            )
-            refreshFormatBar()
-            onStateChanged()
+    val currentStyle: RichText.Style
+        get() {
+            if (isEditing) return editor.typingStyle
+            val box = selectedBox() ?: return defaultStyle
+            return RichText.styleAt(boxText(box), 0, box.text.length, boxBase(box))
         }
-    }
 
-    fun setColor(color: Int) {
-        if (isEditing) editor.setColor(color) else defaultStyle = defaultStyle.copy(color = color)
+    private fun boxText(t: TextItem) = SpannableStringBuilder(RichText.toSpannable(t.text, t.spans))
+    private fun boxBase(t: TextItem) = RichText.Style(size = t.size.toInt(), color = t.color)
+
+    /**
+     * Route one formatting command: to the editor, to every character of the selected text
+     * box, or to the style of the next new box.
+     */
+    private fun format(
+        inEditor: () -> Unit,
+        onBox: (Spannable, Int) -> Unit,
+        asDefault: (RichText.Style) -> RichText.Style,
+    ) {
+        val box = selectedBox()
+        when {
+            isEditing -> { inEditor(); editor.requestFocus() }
+            box != null -> {
+                val text = boxText(box)
+                onBox(text, text.length)
+                canvas.restyleText(box, RichText.fromSpanned(text))
+            }
+            else -> defaultStyle = asDefault(defaultStyle)
+        }
         refreshFormatBar()
         onStateChanged()
     }
 
-    private fun setSize(size: Int) {
-        if (isEditing) editor.setSize(size) else defaultStyle = defaultStyle.copy(size = size)
-        refreshFormatBar(); onStateChanged()
-    }
+    private fun toggle(kind: SpanKind, on: Boolean, inEditor: () -> Unit, asDefault: (RichText.Style) -> RichText.Style) =
+        format(inEditor, { t, n -> RichText.apply(t, 0, n, kind, if (on) "" else null) }, asDefault)
 
-    private fun setFont(font: RichText.Font) {
-        if (isEditing) editor.setFont(font) else defaultStyle = defaultStyle.copy(font = font)
-        refreshFormatBar(); onStateChanged()
-    }
+    private fun setBold(on: Boolean) = toggle(SpanKind.BOLD, on, { editor.setBold(on) }) { it.copy(bold = on) }
+    private fun setItalic(on: Boolean) = toggle(SpanKind.ITALIC, on, { editor.setItalic(on) }) { it.copy(italic = on) }
+    private fun setUnderline(on: Boolean) =
+        toggle(SpanKind.UNDERLINE, on, { editor.setUnderline(on) }) { it.copy(underline = on) }
 
-    private fun setHeading(h: RichText.Heading) {
-        if (isEditing) editor.setHeading(h) else defaultStyle = defaultStyle.copy(size = h.size, bold = h.bold)
-        refreshFormatBar(); onStateChanged()
-    }
+    fun setColor(color: Int) = format(
+        { editor.setColor(color) },
+        { t, n -> RichText.apply(t, 0, n, SpanKind.COLOR, color.toString()) },
+    ) { it.copy(color = color) }
+
+    private fun setSize(size: Int) = format(
+        { editor.setSize(size) },
+        { t, n -> RichText.apply(t, 0, n, SpanKind.SIZE, size.toString()) },
+    ) { it.copy(size = size) }
+
+    private fun setFont(font: RichText.Font) = format(
+        { editor.setFont(font) },
+        { t, n -> RichText.apply(t, 0, n, SpanKind.FONT, font.family) },
+    ) { it.copy(font = font) }
+
+    private fun setHeading(h: RichText.Heading) = format(
+        { editor.setHeading(h) },
+        { t, n ->
+            RichText.apply(t, 0, n, SpanKind.SIZE, h.size.toString())
+            RichText.apply(t, 0, n, SpanKind.BOLD, if (h.bold) "" else null)
+        },
+    ) { it.copy(size = h.size, bold = h.bold) }
 
     // ------------------------------------------------------------------ start / finish
 
@@ -158,7 +196,10 @@ class TextEditingController(
             boxX = existing.x
             boxY = existing.y
             boxRotation = existing.rotation
-            fixedWidth = existing.width
+            // A box that fits its text exactly keeps growing as you type; one whose width
+            // was set (it wraps, or has room to spare) keeps that width.
+            val fits = TextRanges.fitsContent(existing.width, canvas.naturalTextWidth(existing))
+            fixedWidth = if (fits) null else existing.width
             baseSize = existing.size
             baseColor = existing.color
         } else {
@@ -180,6 +221,8 @@ class TextEditingController(
         } else {
             MAX_INFINITE_WIDTH
         }
+        // Never squeeze a box that is already wider than the limit.
+        if (existing != null) maxWidth = max(maxWidth, existing.width)
         editor.setTextSize(TypedValue.COMPLEX_UNIT_PX, baseSize)
         editor.setTextColor(baseColor)
         val fixed = fixedWidth

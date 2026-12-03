@@ -208,7 +208,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun refreshOptionsBar() {
         val tool = canvasView.tool
-        val textMode = tool == Tool.TEXT || textController.isEditing
+        // The text bar shows for the Text tool, while typing, and when a text box is selected.
+        val textMode = tool == Tool.TEXT || textController.isActive
         optionsBar.isVisible = tool != Tool.SELECT || textMode
         swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode
         // Text uses the size menu in the format bar instead of the slider.
@@ -250,7 +251,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             v.contentDescription = getString(R.string.color_swatch)
             v.setOnClickListener {
                 when {
-                    canvasView.tool == Tool.TEXT || textController.isEditing -> textController.setColor(c)
+                    canvasView.tool == Tool.TEXT || textController.isActive -> textController.setColor(c)
                     canvasView.tool == Tool.HIGHLIGHTER -> highlighterColor = c
                     else -> penColor = c
                 }
@@ -430,6 +431,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         textController.reposition()
     }
 
+    override fun onSelectionChanged() {
+        textController.refreshFormatBar()
+        refreshOptionsBar()
+    }
+
     private val closeEditorOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = textController.finish()
     }
@@ -441,6 +447,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onDocumentChanged() {
         dirty = true
+        // A selected text box may have been restyled (or undone): update the bar.
+        if (textController.isActive && !textController.isEditing) onSelectionChanged()
         autosaveJob?.cancel()
         autosaveJob = lifecycleScope.launch {
             delay(AUTOSAVE_DELAY_MS)

@@ -325,6 +325,13 @@ class NoteRenderer {
         return layout
     }
 
+    /** Width of the text's longest line without wrapping (with its formatting). */
+    fun naturalTextWidth(t: TextItem): Float {
+        textPaint.textSize = t.size
+        textPaint.color = t.color
+        return Layout.getDesiredWidth(RichText.toSpannable(t.text, t.spans), TextPaint(textPaint))
+    }
+
     /** Height of a text box (its laid-out text, at least one line). */
     fun textHeight(t: TextItem): Float = max(textLayout(t).height.toFloat(), t.size)
 

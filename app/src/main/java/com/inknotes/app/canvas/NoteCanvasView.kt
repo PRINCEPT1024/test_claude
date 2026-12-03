@@ -24,6 +24,7 @@ import com.inknotes.app.model.PageObject
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextRanges
 import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.newId
 import kotlin.math.atan2
@@ -65,6 +66,8 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onTextTapOutside() {}
         /** Zoom or scroll position changed (the text editor follows it). */
         fun onViewportChanged() {}
+        /** A different object (or none) is selected. */
+        fun onSelectionChanged() {}
     }
 
     var listener: Listener? = null
@@ -308,6 +311,29 @@ class NoteCanvasView @JvmOverloads constructor(
 
     /** Id of the selected unpinned picture or text box. */
     private var selectedId: String? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            listener?.onSelectionChanged()
+        }
+
+    /** The selected text box while the editor is closed (the format bar then styles all of it). */
+    fun selectedTextBox(): TextItem? = if (textEditing) null else selectedObject() as? TextItem
+
+    fun naturalTextWidth(t: TextItem): Float = renderer.naturalTextWidth(t)
+
+    /**
+     * Replace the formatting of a whole text box (undoable). A box that fitted its text
+     * exactly is refitted, so bigger or bolder text doesn't wrap onto a second line.
+     */
+    fun restyleText(t: TextItem, spans: List<TextSpan>) {
+        var width = t.width
+        if (TextRanges.fitsContent(t.width, renderer.naturalTextWidth(t))) {
+            val natural = renderer.naturalTextWidth(t.copy(spans = spans))
+            width = min(natural + 1f, max(NoteRenderer.MAX_TEXT_WIDTH, t.width)).coerceAtLeast(1f)
+        }
+        commitTextBox(t.id, t.x, t.y, width, t.text, spans, t.size, t.color)
+    }
 
     private class Snapshot(
         val strokes: List<Stroke>,
