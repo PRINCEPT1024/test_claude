@@ -107,7 +107,11 @@ interface BoxObject : PageObject {
     val aspect: Float get() = if (width == 0f) 1f else height / width
 }
 
-/** A picture placed on the page. Position/size are in page coordinates. */
+/**
+ * A picture placed on the page. Position/size are in page coordinates. [crop] hides
+ * everything outside it; the box (x, y, width, height) stays the full picture, so moving,
+ * resizing and rotating work on the original frame.
+ */
 data class ImageItem(
     override val id: String,
     val fileName: String,
@@ -117,6 +121,7 @@ data class ImageItem(
     override var height: Float,
     override var pinned: Boolean = false,
     override var rotation: Float = 0f,
+    var crop: CropMask? = null,
 ) : BoxObject
 
 /** Basic shapes. Each one fills its box; lines run across the middle of the box. */

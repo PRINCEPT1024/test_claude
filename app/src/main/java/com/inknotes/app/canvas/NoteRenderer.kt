@@ -1,16 +1,19 @@
 package com.inknotes.app.canvas
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
@@ -55,6 +58,12 @@ class NoteRenderer {
         strokeJoin = Paint.Join.ROUND
     }
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** Fills a crop outline with the picture, so its edge is anti-aliased (a clip is not). */
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val maskPath = Path()
+    private val maskMatrix = Matrix()
+    private val shaderMatrix = Matrix()
+    private val bitmapRect = RectF()
     private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.LTGRAY }
     private val linePaint = Paint().apply { color = lineColor; strokeWidth = 0f }
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -76,6 +85,9 @@ class NoteRenderer {
 
     /** Text box currently open in the on-canvas editor; it is drawn by the editor instead. */
     var hiddenTextId: String? = null
+
+    /** Picture being cropped; the crop editor draws it instead. */
+    var croppingImageId: String? = null
     private val layoutCache = HashMap<String, CachedLayout>()
 
     // ---------------------------------------------------------------- paper
@@ -156,7 +168,7 @@ class NoteRenderer {
 
     /** Pinned pictures (with their ink), pinned text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
-        for (img in doc.images) if (img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (img in doc.images) if (img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
         for (sh in doc.shapes) if (sh.pinned) shapePainter.draw(canvas, sh)
         for (t in doc.texts) if (t.pinned && t.id != hiddenTextId) drawText(canvas, t)
         for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
@@ -183,18 +195,43 @@ class NoteRenderer {
 
     /** Unpinned pictures, shapes and text boxes, which float above the page (text on top). */
     fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
-        for (img in doc.images) if (!img.pinned) drawImageWithInk(canvas, doc, img, bitmaps)
+        for (img in doc.images) if (!img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
         for (sh in doc.shapes) if (!sh.pinned) shapePainter.draw(canvas, sh)
         for (t in doc.texts) if (!t.pinned && t.id != hiddenTextId) drawText(canvas, t)
     }
 
-    fun drawImageWithInk(canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider) {
-        canvas.save()
+    fun drawImageWithInk(canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider) =
+        drawImageWithInk(canvas, doc, img, bitmaps, img.crop)
+
+    /**
+     * Draw a picture and the ink written on it, showing only what is inside [mask] (null:
+     * the whole picture), at [alpha] (the crop editor dims the parts being cut away).
+     */
+    fun drawImageWithInk(
+        canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider, mask: CropMask?, alpha: Int = 255,
+    ) {
+        val saved = canvas.save()
         if (img.rotation != 0f) canvas.rotate(img.rotation, img.x + img.width / 2f, img.y + img.height / 2f)
         tmpRect.set(img.x, img.y, img.x + img.width, img.y + img.height)
+        if (alpha < 255) canvas.saveLayerAlpha(tmpRect, alpha)
         val bmp = bitmaps.bitmapFor(img.fileName)
-        if (bmp != null) canvas.drawBitmap(bmp, null, tmpRect, imagePaint)
-        else canvas.drawRect(tmpRect, placeholderPaint)
+        if (mask == null) {
+            if (bmp != null) canvas.drawBitmap(bmp, null, tmpRect, imagePaint)
+            else canvas.drawRect(tmpRect, placeholderPaint)
+        } else {
+            cropPath(mask, img, maskPath)
+            if (bmp != null) {
+                bitmapRect.set(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat())
+                shaderMatrix.setRectToRect(bitmapRect, tmpRect, Matrix.ScaleToFit.FILL)
+                val shader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shader.setLocalMatrix(shaderMatrix)
+                maskPaint.shader = shader
+                canvas.drawPath(maskPath, maskPaint)
+                maskPaint.shader = null
+            } else {
+                canvas.drawPath(maskPath, placeholderPaint)
+            }
+        }
 
         // Ink written on the picture, stored in its unit square: map it onto the current
         // (possibly stretched) box; the pen width follows the picture's overall scale.
@@ -202,12 +239,20 @@ class NoteRenderer {
         for (s in doc.strokes) {
             if (s.anchorId != img.id) continue
             if (!clipped) {
-                canvas.clipRect(tmpRect)
+                if (mask == null) canvas.clipRect(tmpRect) else canvas.clipPath(maskPath)
                 clipped = true
             }
             drawAnchoredStroke(canvas, s, img)
         }
-        canvas.restore()
+        canvas.restoreToCount(saved)
+    }
+
+    /** Page-space outline (before rotation) of [mask] on [img]. */
+    fun cropPath(mask: CropMask, img: ImageItem, out: Path) {
+        CropPaths.build(mask, out)
+        maskMatrix.setScale(img.width, img.height)
+        maskMatrix.postTranslate(img.x, img.y)
+        out.transform(maskMatrix)
     }
 
     private val anchorMatrix = Matrix()

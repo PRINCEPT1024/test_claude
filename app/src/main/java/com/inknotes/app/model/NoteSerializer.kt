@@ -22,17 +22,19 @@ object NoteSerializer {
 
         val images = JSONArray()
         for (img in doc.images) {
-            images.put(
-                JSONObject()
-                    .put("id", img.id)
-                    .put("file", img.fileName)
-                    .put("x", img.x.toDouble())
-                    .put("y", img.y.toDouble())
-                    .put("w", img.width.toDouble())
-                    .put("h", img.height.toDouble())
-                    .put("pinned", img.pinned)
-                    .put("rot", img.rotation.toDouble())
-            )
+            val o = JSONObject()
+                .put("id", img.id)
+                .put("file", img.fileName)
+                .put("x", img.x.toDouble())
+                .put("y", img.y.toDouble())
+                .put("w", img.width.toDouble())
+                .put("h", img.height.toDouble())
+                .put("pinned", img.pinned)
+                .put("rot", img.rotation.toDouble())
+            img.crop?.let { c ->
+                o.put("crop", JSONObject().put("shape", c.shape.name).put("pts", encodeFloats(c.points)))
+            }
+            images.put(o)
         }
         root.put("images", images)
 
@@ -119,6 +121,7 @@ object NoteSerializer {
                     height = o.getDouble("h").toFloat(),
                     pinned = o.optBoolean("pinned", false),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
+                    crop = readCrop(o.optJSONObject("crop")),
                 )
             }
         }
@@ -190,6 +193,14 @@ object NoteSerializer {
             }
         }
         return doc
+    }
+
+    /** A crop that can't be read is dropped (the whole picture shows) rather than failing the note. */
+    private fun readCrop(o: JSONObject?): CropMask? {
+        if (o == null) return null
+        return runCatching {
+            CropMask.fromStored(CropShape.valueOf(o.getString("shape")), decodeFloats(o.getString("pts")))
+        }.getOrNull()
     }
 
     private fun readSpans(arr: JSONArray?, textLength: Int): List<TextSpan> {

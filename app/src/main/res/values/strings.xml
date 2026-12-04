@@ -80,5 +80,14 @@
     <string name="no_outline">No outline</string>
     <string name="no_fill">No fill</string>
     <string name="outline_thickness">Outline thickness</string>
+    <string name="crop_rect">Rectangle</string>
+    <string name="crop_oval">Oval</string>
+    <string name="crop_circle">Circle</string>
+    <string name="crop_freehand">Freehand</string>
+    <string name="crop_reset">Reset</string>
+    <string name="crop_cancel">Cancel</string>
+    <string name="crop_apply">Crop</string>
+    <string name="crop_hint">Drag the corners or edges to choose what to keep. Drag across the picture to start again.</string>
+    <string name="crop_freehand_hint">Draw an outline around the part to keep. It closes by itself when you lift the pen.</string>
     <string name="shape_needs_outline_or_fill">A shape needs an outline or a fill, or it would be invisible</string>
 </resources>

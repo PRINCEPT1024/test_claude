@@ -1,5 +1,8 @@
 package com.inknotes.app
 
+import com.inknotes.app.model.CropMask
+import com.inknotes.app.model.CropMath
+import com.inknotes.app.model.CropShape
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
@@ -292,5 +295,110 @@ class ModelTest {
         doc.shapes += ShapeItem("s1", ShapeKind.STAR, 0f, 0f, 50f, 50f)
         val json = NoteSerializer.toJson(doc).replace("\"STAR\"", "\"CLOUD\"")
         assertTrue(NoteSerializer.fromJson(json).shapes.isEmpty())
+    }
+
+    // ------------------------------------------------------------------ cropping
+
+    private fun assertBounds(expected: FloatArray, actual: FloatArray) =
+        assertArrayEquals(expected, actual, 1e-4f)
+
+    @Test
+    fun cropMasksContainOnlyTheirInside() {
+        val rect = CropMask.rect(0.6f, 0.5f, 0.2f, 0.1f) // corners in any order
+        assertBounds(floatArrayOf(0.2f, 0.1f, 0.6f, 0.5f), rect.bounds)
+        assertTrue(rect.contains(0.4f, 0.3f))
+        assertFalse(rect.contains(0.7f, 0.3f))
+
+        val oval = CropMask.oval(0f, 0f, 1f, 0.5f)
+        assertTrue(oval.contains(0.5f, 0.25f))
+        assertTrue(oval.contains(0.95f, 0.25f))
+        assertFalse(oval.contains(0.05f, 0.05f)) // corner of its box
+
+        // An L-shaped outline: the notch is outside.
+        val l = CropMask.freeform(floatArrayOf(0f, 0f, 0.5f, 0f, 0.5f, 0.5f, 1f, 0.5f, 1f, 1f, 0f, 1f))!!
+        assertEquals(CropShape.FREEFORM, l.shape)
+        assertTrue(l.contains(0.25f, 0.25f))
+        assertTrue(l.contains(0.75f, 0.75f))
+        assertFalse(l.contains(0.75f, 0.25f))
+        assertBounds(floatArrayOf(0f, 0f, 1f, 1f), l.bounds)
+    }
+
+    @Test
+    fun wholePictureRectIsNoCrop() {
+        assertTrue(CropMask.rect(0f, 0f, 1f, 1f).coversWholePicture)
+        assertTrue(CropMask.rect(-0.2f, -1f, 1.5f, 2f).coversWholePicture) // clamped
+        assertFalse(CropMask.rect(0f, 0f, 1f, 0.9f).coversWholePicture)
+        assertFalse(CropMask.oval(0f, 0f, 1f, 1f).coversWholePicture)
+    }
+
+    @Test
+    fun freehandOutlineIsSimplifiedClampedAndValidated() {
+        // A square traced with many points along each side, partly outside the picture.
+        val pts = ArrayList<Float>()
+        for (i in 0..20) { pts += -0.1f + i * 0.06f; pts += 0.1f }
+        for (i in 0..20) { pts += 1.1f; pts += 0.1f + i * 0.04f }
+        for (i in 0..20) { pts += 1.1f - i * 0.06f; pts += 0.9f }
+        val mask = CropMask.freeform(pts.toFloatArray())!!
+        assertTrue(mask.points.size < pts.size / 4)
+        assertTrue(mask.points.all { it in 0f..1f })
+        assertTrue(mask.contains(0.5f, 0.5f))
+
+        assertNull(CropMask.freeform(floatArrayOf(0.1f, 0.1f, 0.2f, 0.2f))) // too few points
+        assertNull(CropMask.freeform(floatArrayOf(0f, 0f, 0.5f, 0.5f, 1f, 1f))) // a line: no area
+        assertNull(CropMask.freeform(floatArrayOf(0f, 0f, 0.1f, 0f, 0f, 0.1f), minArea = 0.05f))
+    }
+
+    @Test
+    fun cropRectangleEditing() {
+        val min = 0.05f
+        // Dragging past the anchor flips the rectangle instead of inverting it.
+        assertBounds(floatArrayOf(0.2f, 0.3f, 0.5f, 0.5f), CropMath.fromAnchor(0.5f, 0.5f, 0.2f, 0.3f, min, min))
+        // Kept inside the picture and at least the minimum size.
+        assertBounds(floatArrayOf(0.5f, 0.5f, 1f, 0.55f), CropMath.fromAnchor(0.5f, 0.5f, 1.4f, 0.51f, min, min))
+        // Edges keep the opposite edge and the minimum size.
+        val b = floatArrayOf(0.2f, 0.2f, 0.8f, 0.8f)
+        assertBounds(floatArrayOf(0.2f, 0.2f, 0.25f, 0.8f), CropMath.withEdge(b, 2, 0.1f, min, min))
+        assertBounds(floatArrayOf(0.2f, 0f, 0.8f, 0.8f), CropMath.withEdge(b, 1, -0.3f, min, min))
+        // Moving stops at the picture's edge.
+        assertBounds(floatArrayOf(0.4f, 0f, 1f, 0.6f), CropMath.moved(b, 0.5f, -0.5f))
+    }
+
+    @Test
+    fun circleCropIsSquareInPageUnits() {
+        // A 400 x 200 picture: a circle is half as wide as it is tall in the unit square.
+        val sq = CropMath.squareFromAnchor(0f, 0f, 0.9f, 0.3f, 400f, 200f, 10f)
+        assertEquals((sq[2] - sq[0]) * 400f, (sq[3] - sq[1]) * 200f, 1e-3f)
+        assertTrue(sq[3] <= 1f)
+        // Limited by the room left below the anchor.
+        val limited = CropMath.squareFromAnchor(0f, 0.5f, 1f, 1f, 400f, 200f, 10f)
+        assertEquals(100f, (limited[2] - limited[0]) * 400f, 1e-3f)
+        assertEquals(1f, limited[3], 1e-4f)
+        val inside = CropMath.squareIn(floatArrayOf(0f, 0f, 1f, 1f), 400f, 200f)
+        assertBounds(floatArrayOf(0.25f, 0f, 0.75f, 1f), inside)
+    }
+
+    @Test
+    fun cropRoundTripsAndBadDataIsDropped() {
+        val doc = NoteDocument.create(id = "n")
+        val free = CropMask.freeform(floatArrayOf(0.1f, 0.1f, 0.9f, 0.2f, 0.5f, 0.9f), simplify = false)!!
+        doc.images += ImageItem("a", "a.jpg", 0f, 0f, 100f, 100f, pinned = true, crop = free)
+        doc.images += ImageItem("b", "b.jpg", 0f, 0f, 100f, 100f, crop = CropMask.oval(0.1f, 0.2f, 0.7f, 0.8f))
+        doc.images += ImageItem("c", "c.jpg", 0f, 0f, 100f, 100f)
+        val json = NoteSerializer.toJson(doc)
+        assertEquals(doc.images, NoteSerializer.fromJson(json).images)
+
+        val broken = json.replace("\"OVAL\"", "\"HEART\"")
+        val back = NoteSerializer.fromJson(broken)
+        assertEquals(3, back.images.size)
+        assertNull(back.image("b")!!.crop) // unknown crop: the whole picture shows
+    }
+
+    @Test
+    fun inkOutsideTheCropIsNotAttachedToThePicture() {
+        val img = ImageItem("img", "a.jpg", 0f, 0f, 100f, 100f, pinned = true, crop = CropMask.oval(0f, 0f, 1f, 1f))
+        val inCircle = stroke(40f, 40f, 60f, 60f)
+        val inCorner = stroke(2f, 2f, 8f, 8f) // on the picture's box but cut away
+        assertEquals("img", Geometry.anchorIfOnPinnedImage(inCircle, listOf(img)).anchorId)
+        assertNull(Geometry.anchorIfOnPinnedImage(inCorner, listOf(img)).anchorId)
     }
 }

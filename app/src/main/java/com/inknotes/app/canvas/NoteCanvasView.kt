@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -17,6 +18,7 @@ import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.inknotes.app.R
 import com.inknotes.app.model.BoxObject
+import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
@@ -50,6 +52,9 @@ enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, TEXT }
  *  - Pinned objects become part of the page: any tool works over them, so you can write and
  *    highlight on top. Ink that lies entirely on a pinned picture is attached to it and
  *    follows it later. Tap the small pin badge to unpin.
+ *  - Pinned pictures also get a crop badge, which opens crop mode ([startCrop]): only the
+ *    part inside the crop stays visible, while the picture keeps its full box for moving,
+ *    resizing and rotating.
  *
  * Gestures: two fingers pan/zoom the page (or manipulate the object they started on).
  * With [stylusOnly] on, a single finger pans and only the stylus draws (palm rejection).
@@ -72,6 +77,8 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onViewportChanged() {}
         /** A different object (or none) is selected. */
         fun onSelectionChanged() {}
+        /** Crop mode started or ended. */
+        fun onCropModeChanged(active: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -79,6 +86,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     var document: NoteDocument? = null
         set(value) {
+            if (crop != null) endCrop()
             field = value
             selectedId = null
             undoStack.clear(); redoStack.clear()
@@ -257,6 +265,7 @@ class NoteCanvasView @JvmOverloads constructor(
     private val iconResize = icon(R.drawable.ic_resize)
     private val iconRotate90 = icon(R.drawable.ic_rotate_90)
     private val iconRotateFree = icon(R.drawable.ic_rotate_free)
+    private val iconCrop = icon(R.drawable.ic_crop)
 
     private fun icon(res: Int): Drawable = ContextCompat.getDrawable(context, res)!!.mutate().apply { setTint(Color.WHITE) }
 
@@ -398,6 +407,7 @@ class NoteCanvasView @JvmOverloads constructor(
     fun undo() {
         if (undoStack.isEmpty() || document == null) return
         cancelGesture()
+        if (crop != null) endCrop()
         redoStack.addLast(snapshot())
         restore(undoStack.removeLast())
     }
@@ -405,6 +415,7 @@ class NoteCanvasView @JvmOverloads constructor(
     fun redo() {
         if (redoStack.isEmpty() || document == null) return
         cancelGesture()
+        if (crop != null) endCrop()
         undoStack.addLast(snapshot())
         restore(redoStack.removeLast())
     }
@@ -427,6 +438,89 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     // ------------------------------------------------------------------ public editing API
+
+    // ------------------------------------------------------------------ cropping
+
+    private var crop: CropEditor? = null
+
+    /** True while a picture's crop is being chosen (touches then go to the crop). */
+    val isCropping: Boolean get() = crop != null
+
+    /** Shape of the crop being chosen. */
+    var cropMode: CropMode
+        get() = crop?.mode ?: CropMode.RECT
+        set(value) {
+            crop?.setMode(value)
+            invalidate()
+        }
+
+    /** Start choosing the crop of a picture. */
+    fun startCrop(img: ImageItem) {
+        cancelGesture()
+        selectedId = null
+        crop = CropEditor(img, density, img.crop)
+        renderer.croppingImageId = img.id
+        invalidateBase()
+        listener?.onCropModeChanged(true)
+    }
+
+    /** Show the whole picture again (until applied). */
+    fun resetCrop() {
+        crop?.reset()
+        invalidate()
+    }
+
+    /** Keep only what is inside the chosen crop (undoable). */
+    fun applyCrop() {
+        val c = crop ?: return
+        val img = c.image
+        val mask: CropMask? = c.region?.takeUnless { it.coversWholePicture }
+        endCrop()
+        if (document?.image(img.id) !== img || mask == img.crop) return
+        pushUndo()
+        img.crop = mask
+        changed()
+    }
+
+    fun cancelCrop() {
+        if (crop != null) endCrop()
+    }
+
+    private fun endCrop() {
+        if (gesture == Gesture.CROP) endGesture()
+        crop = null
+        renderer.croppingImageId = null
+        invalidateBase()
+        listener?.onCropModeChanged(false)
+    }
+
+    private val cropMatrix = Matrix()
+
+    /** Screen <-> unit square of the picture being cropped. */
+    private val cropMapper = object : CropEditor.Mapper {
+        private val img get() = crop!!.image
+
+        override fun toUnit(sx: Float, sy: Float, out: FloatArray) {
+            val i = img
+            Geometry.toLocal(toPageX(sx), toPageY(sy), i.x, i.y, i.width, i.height, i.rotation, out)
+            out[0] /= i.width
+            out[1] /= i.height
+        }
+
+        override val unitToScreen: Matrix
+            get() {
+                val i = img
+                cropMatrix.setScale(i.width, i.height)
+                cropMatrix.postTranslate(i.x, i.y)
+                cropMatrix.postRotate(i.rotation, i.x + i.width / 2f, i.y + i.height / 2f)
+                cropMatrix.postScale(scale, scale)
+                cropMatrix.postTranslate(tx, ty)
+                return cropMatrix
+            }
+
+        override val pxPerU: Float get() = img.width * scale
+        override val pxPerV: Float get() = img.height * scale
+    }
 
     /**
      * Centre a w×h box in the viewport. In page mode it is shrunk to fit inside the margins
@@ -645,9 +739,15 @@ class NoteCanvasView @JvmOverloads constructor(
             val t = if (tool == Tool.HIGHLIGHTER) StrokeTool.HIGHLIGHTER else StrokeTool.PEN
             renderer.drawInk(canvas, t, liveColor, liveWidth, livePoints, liveCount)
         }
+        val c = crop
+        if (c != null) {
+            // The parts being cut away are dimmed; what stays is shown at full strength.
+            renderer.drawImageWithInk(canvas, d, c.image, bitmapProvider, null, CROP_DIM_ALPHA)
+            renderer.drawImageWithInk(canvas, d, c.image, bitmapProvider, c.previewMask())
+        }
         canvas.restore()
 
-        drawOverlay(canvas, d)
+        if (c != null) c.drawOverlay(canvas, cropMapper) else drawOverlay(canvas, d)
     }
 
     private fun drawPageLayerTo(canvas: Canvas, d: NoteDocument) {
@@ -703,6 +803,9 @@ class NoteCanvasView @JvmOverloads constructor(
             val b = badgeScreen(o) ?: continue
             canvas.drawCircle(b[0], b[1], badgeRadius, badgePaint)
             drawIcon(canvas, iconPin, b[0], b[1], badgeRadius * 0.62f)
+            val c = cropBadgeScreen(o) ?: continue
+            canvas.drawCircle(c[0], c[1], badgeRadius, badgePaint)
+            drawIcon(canvas, iconCrop, c[0], c[1], badgeRadius * 0.62f)
         }
 
         selectedObject()?.let { o ->
@@ -749,9 +852,11 @@ class NoteCanvasView @JvmOverloads constructor(
         val h = objH(o)
         return when (o) {
             is BoxObject -> {
-                if (w * scale < badgeRadius * 4 || h * scale < badgeRadius * 4) return null
+                // Inside the top-right of the visible part (a cropped picture's crop).
+                val cb = visibleBounds(o)
+                if ((cb[2] - cb[0]) * w * scale < badgeRadius * 4 || (cb[3] - cb[1]) * h * scale < badgeRadius * 4) return null
                 val inset = (badgeRadius + 6f * density) / scale
-                localToScreen(o, w - inset, inset, FloatArray(2))
+                localToScreen(o, cb[2] * w - inset, cb[1] * h + inset, FloatArray(2))
             }
             else -> {
                 // Just outside the top-right corner, so it doesn't cover the text.
@@ -759,6 +864,20 @@ class NoteCanvasView @JvmOverloads constructor(
                 localToScreen(o, w + off, min(h / 2f, off), FloatArray(2))
             }
         }
+    }
+
+    /** Visible part of a picture (its crop bounds) in its unit square; the whole box otherwise. */
+    private fun visibleBounds(o: BoxObject): FloatArray = (o as? ImageItem)?.crop?.bounds ?: FULL_UNIT
+
+    /** Screen centre of a pinned picture's crop badge (left of its pin badge), if there is room. */
+    private fun cropBadgeScreen(o: PageObject): FloatArray? {
+        if (o !is ImageItem || !o.pinned) return null
+        val cb = visibleBounds(o)
+        if ((cb[2] - cb[0]) * o.width * scale < badgeRadius * 8) return null
+        if ((cb[3] - cb[1]) * o.height * scale < badgeRadius * 4) return null
+        val inset = (badgeRadius + 6f * density) / scale
+        val step = (badgeRadius * 2f + 8f * density) / scale
+        return localToScreen(o, cb[2] * o.width - inset - step, cb[1] * o.height + inset, FloatArray(2))
     }
 
     private fun drawButton(canvas: Canvas, cx: Float, cy: Float, fill: Paint, icon: Drawable) {
@@ -811,10 +930,11 @@ class NoteCanvasView @JvmOverloads constructor(
     // ------------------------------------------------------------------ input
 
     private enum class Gesture {
-        NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP
+        NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP,
+        CROP,
     }
 
-    private enum class Button { DELETE, PIN, UNPIN_BADGE, EDIT_TEXT, ROTATE_90 }
+    private enum class Button { DELETE, PIN, UNPIN_BADGE, CROP_BADGE, EDIT_TEXT, ROTATE_90 }
 
     private var gesture = Gesture.NONE
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -898,6 +1018,16 @@ class NoteCanvasView @JvmOverloads constructor(
         val stylusErases = toolType == MotionEvent.TOOL_TYPE_ERASER ||
             (isStylus && (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0)
 
+        // Crop mode: touches shape the crop. With stylus-only on, fingers pan while drawing a
+        // freehand outline (handles still work with a finger).
+        crop?.let { c ->
+            gesture = if (c.mode == CropMode.FREEHAND && stylusOnly && !isStylus) Gesture.PAN
+            else if (c.down(x, y, cropMapper)) Gesture.CROP
+            else Gesture.PAN
+            invalidate()
+            return
+        }
+
         // 0. While the text editor is open, a tap elsewhere closes it (drags still pan/zoom).
         if (textEditing) {
             gesture = Gesture.TEXT_TAP
@@ -907,12 +1037,18 @@ class NoteCanvasView @JvmOverloads constructor(
         // 1. Handles and buttons of the current selection.
         if (hitSelectionHandles(x, y)) return
 
-        // 2. Pin badge on a pinned object -> unpin on tap.
+        // 2. Badges on pinned objects: pin -> unpin; crop -> crop mode.
         for (o in pinnedObjects(d).asReversed()) {
             val b = badgeScreen(o) ?: continue
             if (hypot(x - b[0], y - b[1]) <= badgeRadius + 8f * density) {
                 activeObj = o
                 startButton(Button.UNPIN_BADGE, x, y)
+                return
+            }
+            val c = cropBadgeScreen(o) ?: continue
+            if (hypot(x - c[0], y - c[1]) <= badgeRadius + 6f * density) {
+                activeObj = o
+                startButton(Button.CROP_BADGE, x, y)
                 return
             }
         }
@@ -1071,6 +1207,11 @@ class NoteCanvasView @JvmOverloads constructor(
             Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
             Gesture.PINCH, Gesture.PINCH_ITEM -> resetPinchTracking(ev, -1)
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM -> Unit
+            Gesture.CROP -> {
+                // A second finger means zoom/scroll: undo the crop drag it interrupted.
+                crop?.cancelDrag()
+                beginPinch(ev, Gesture.PINCH)
+            }
         }
     }
 
@@ -1139,6 +1280,12 @@ class NoteCanvasView @JvmOverloads constructor(
         val x = ev.getX(idx)
         val y = ev.getY(idx)
         when (gesture) {
+            Gesture.CROP -> {
+                val c = crop ?: return
+                for (h in 0 until ev.historySize) c.move(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h), cropMapper)
+                c.move(x, y, cropMapper)
+                invalidate()
+            }
             Gesture.DRAW -> {
                 val isStylus = drawingWithStylus
                 for (h in 0 until ev.historySize) {
@@ -1285,6 +1432,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun finishGesture(x: Float, y: Float, d: NoteDocument) {
         when (gesture) {
+            Gesture.CROP -> crop?.up(cropMapper)
             Gesture.DRAW -> commitLiveStroke(d)
             Gesture.ERASE -> finishErase()
             Gesture.TEXT_TAP -> {
@@ -1304,6 +1452,7 @@ class NoteCanvasView @JvmOverloads constructor(
                         Button.DELETE -> deleteSelection()
                         Button.PIN -> o?.let { setPinned(it, true) }
                         Button.UNPIN_BADGE -> o?.let { setPinned(it, false) }
+                        Button.CROP_BADGE -> (o as? ImageItem)?.let { startCrop(it) }
                         Button.ROTATE_90 -> o?.let { rotateBy90(it) }
                         Button.EDIT_TEXT -> (o as? TextItem)?.let { listener?.onTextRequested(it, it.x, it.y) }
                     }
@@ -1332,6 +1481,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun cancelGesture() {
         if (gesture == Gesture.ERASE) finishErase()
+        if (gesture == Gesture.CROP) crop?.cancelDrag()
         if (gesture == Gesture.MOVE_ITEM || gesture == Gesture.RESIZE_ITEM ||
             gesture == Gesture.PINCH_ITEM || gesture == Gesture.ROTATE_ITEM
         ) {
@@ -1429,5 +1579,8 @@ class NoteCanvasView @JvmOverloads constructor(
         /** Room below the last sheet for its page number. */
         private const val LABEL_ROOM = 40f
         private val ACCENT = Color.rgb(0x1E, 0x88, 0xE5)
+        private val FULL_UNIT = floatArrayOf(0f, 0f, 1f, 1f)
+        /** How visible the cut-away parts are while choosing a crop. */
+        private const val CROP_DIM_ALPHA = 80
     }
 }

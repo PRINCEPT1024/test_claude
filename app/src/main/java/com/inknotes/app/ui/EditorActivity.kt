@@ -33,6 +33,7 @@ import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
 import com.inknotes.app.canvas.BitmapProvider
+import com.inknotes.app.canvas.CropMode
 import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
@@ -67,6 +68,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var shapeTarget: MaterialButtonToggleGroup
     private lateinit var shapeFillButton: MaterialButton
     private lateinit var shapeLineStyleButton: MaterialButton
+    private lateinit var cropBar: View
+    private lateinit var cropModeGroup: MaterialButtonToggleGroup
     private lateinit var textController: TextEditingController
 
     private var doc: NoteDocument? = null
@@ -159,6 +162,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         shapeStyle = loadShapeStyle()
         shapeTarget.addOnButtonCheckedListener { _, _, isChecked -> if (isChecked) refreshOptionsBar() }
         shapeLineStyleButton.setOnClickListener { showLineStyleMenu() }
+        setupCropBar()
         textController = TextEditingController(
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
@@ -220,6 +224,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             }
             // Leaving the text tool closes (and saves) an open text box.
             if (newTool != Tool.TEXT && textController.isEditing) textController.finish()
+            // Picking a tool leaves crop mode without cropping.
+            canvasView.cancelCrop()
             canvasView.tool = newTool
             refreshOptionsBar()
         }
@@ -236,6 +242,15 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private val shapeFillTarget: Boolean get() = shapeTarget.checkedButtonId == R.id.shape_target_fill
 
     private fun refreshOptionsBar() {
+        // Crop mode replaces the tool options with the crop bar.
+        val cropping = canvasView.isCropping
+        cropBar.isVisible = cropping
+        if (cropping) {
+            optionsBar.isVisible = false
+            textFormatBar.isVisible = false
+            shapeBar.isVisible = false
+            return
+        }
         val tool = canvasView.tool
         // A selected shape shows its style; otherwise the text bar shows for the Text tool,
         // while typing, and when a text box is selected.
@@ -328,6 +343,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private fun insertShape() {
         if (doc == null) return
         textController.finish()
+        canvasView.cancelCrop()
         ShapePickerDialog(this) { kind ->
             canvasView.addShape(kind, if (kind.isLine) shapeStyle.effectiveFor(kind) else shapeStyle)
             if (!prefs.getBoolean(KEY_SHAPE_HINT_SHOWN, false)) {
@@ -416,6 +432,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun insertImage() {
         if (doc == null) return
+        canvasView.cancelCrop()
         pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 
@@ -455,7 +472,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
             R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
             R.id.action_delete_note -> confirmDeleteNote()
-            R.id.action_export_pdf -> { textController.finish(); startPdfExport() }
+            R.id.action_export_pdf -> { textController.finish(); canvasView.cancelCrop(); startPdfExport() }
             R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
             R.id.layout_a4_portrait -> changeLayout(PageLayout.A4_PORTRAIT)
             R.id.layout_a4_landscape -> changeLayout(PageLayout.A4_LANDSCAPE)
@@ -482,6 +499,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private fun changeLayout(layout: PageLayout) {
         val d = doc ?: return
         textController.finish()
+        canvasView.cancelCrop()
         if (d.layout == layout) return
         prefs.edit().putString(KEY_DEFAULT_LAYOUT, layout.name).apply()
         canvasView.setPageLayout(layout)
@@ -580,12 +598,65 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         refreshOptionsBar()
     }
 
+    /** Back closes the text editor or leaves crop mode before leaving the note. */
     private val closeEditorOnBack = object : OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = textController.finish()
+        override fun handleOnBackPressed() {
+            if (canvasView.isCropping) canvasView.cancelCrop() else textController.finish()
+        }
+    }
+
+    private fun updateBackHandling() {
+        closeEditorOnBack.isEnabled = textController.isEditing || canvasView.isCropping
     }
 
     private fun onTextStateChanged() {
-        closeEditorOnBack.isEnabled = textController.isEditing
+        updateBackHandling()
+        refreshOptionsBar()
+    }
+
+    // ------------------------------------------------------------------ cropping
+
+    private fun setupCropBar() {
+        cropBar = findViewById(R.id.crop_bar)
+        cropModeGroup = findViewById(R.id.crop_mode)
+        cropModeGroup.addOnButtonCheckedListener { _, id, isChecked ->
+            if (!isChecked || !canvasView.isCropping) return@addOnButtonCheckedListener
+            val mode = cropModeFor(id)
+            if (mode == canvasView.cropMode) return@addOnButtonCheckedListener
+            canvasView.cropMode = mode
+            showCropHint()
+        }
+        findViewById<MaterialButton>(R.id.crop_reset).setOnClickListener { canvasView.resetCrop() }
+        findViewById<MaterialButton>(R.id.crop_cancel).setOnClickListener { canvasView.cancelCrop() }
+        findViewById<MaterialButton>(R.id.crop_apply).setOnClickListener { canvasView.applyCrop() }
+    }
+
+    private fun cropModeFor(id: Int) = when (id) {
+        R.id.crop_oval -> CropMode.OVAL
+        R.id.crop_circle -> CropMode.CIRCLE
+        R.id.crop_freehand -> CropMode.FREEHAND
+        else -> CropMode.RECT
+    }
+
+    private fun buttonFor(mode: CropMode) = when (mode) {
+        CropMode.RECT -> R.id.crop_rect
+        CropMode.OVAL -> R.id.crop_oval
+        CropMode.CIRCLE -> R.id.crop_circle
+        CropMode.FREEHAND -> R.id.crop_freehand
+    }
+
+    private fun showCropHint() {
+        val hint = if (canvasView.cropMode == CropMode.FREEHAND) R.string.crop_freehand_hint else R.string.crop_hint
+        Snackbar.make(canvasView, hint, Snackbar.LENGTH_LONG).show()
+    }
+
+    override fun onCropModeChanged(active: Boolean) {
+        if (active) {
+            textController.finish()
+            cropModeGroup.check(buttonFor(canvasView.cropMode))
+            showCropHint()
+        }
+        updateBackHandling()
         refreshOptionsBar()
     }
 

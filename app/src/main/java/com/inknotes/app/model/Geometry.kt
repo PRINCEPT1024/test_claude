@@ -151,12 +151,15 @@ object Geometry {
     // stretches, moves and rotates with the picture, and its thickness follows the
     // picture's overall scale.
 
+    /** Does the whole stroke lie on the visible part of the picture (inside its crop)? */
     fun isOnImage(points: FloatArray, img: ImageItem): Boolean {
         val p = FloatArray(2)
+        val crop = img.crop
         var i = 0
         while (i + 1 < points.size) {
             toLocal(points[i], points[i + 1], img.x, img.y, img.width, img.height, img.rotation, p)
             if (p[0] < 0f || p[1] < 0f || p[0] > img.width || p[1] > img.height) return false
+            if (crop != null && !crop.contains(p[0] / img.width, p[1] / img.height)) return false
             i += 3
         }
         return true
