@@ -100,15 +100,21 @@ object RichText {
         SpanKind.COLOR -> value.toIntOrNull()?.let { InkColorSpan(it) }
     }
 
-    /** Model -> styled text for rendering or editing. */
-    fun toSpannable(text: String, spans: List<TextSpan>): CharSequence {
+    /**
+     * Model -> styled text for rendering or editing. [mapColor] changes text colours for
+     * display only (dark pages).
+     */
+    fun toSpannable(text: String, spans: List<TextSpan>, mapColor: ((Int) -> Int)? = null): CharSequence {
         if (spans.isEmpty()) return text
         val out = SpannableString(text)
         for (s in spans) {
             val start = s.start.coerceIn(0, text.length)
             val end = s.end.coerceIn(start, text.length)
             if (end == start) continue
-            out.setSpan(create(s.kind, s.value) ?: continue, start, end, FLAGS)
+            val value = if (mapColor != null && s.kind == SpanKind.COLOR) {
+                s.value.toIntOrNull()?.let { mapColor(it).toString() } ?: s.value
+            } else s.value
+            out.setSpan(create(s.kind, value) ?: continue, start, end, FLAGS)
         }
         return out
     }

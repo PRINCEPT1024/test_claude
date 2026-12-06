@@ -3,7 +3,9 @@ package com.inknotes.app
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.CropMath
 import com.inknotes.app.model.CropShape
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.Geometry
+import com.inknotes.app.model.InkEdit
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
@@ -425,5 +427,106 @@ class ModelTest {
         assertTrue(PaperColors.ALL.all { (it ushr 24) == 0xFF })
         assertTrue(PaperColors.DEFAULT in PaperColors.ALL)
         assertEquals(0xFF112233.toInt(), NoteDocument.create(paperColor = 0x40112233).paperColor)
+    }
+
+    // ------------------------------------------------------------------ partial eraser
+
+    /** Packed points along y = 0 from x = 0 to [to], every [step] units. */
+    private fun line(to: Float, step: Float = 10f): FloatArray {
+        val n = (to / step).toInt() + 1
+        return FloatArray(n * 3) { i -> when (i % 3) { 0 -> (i / 3) * step; 1 -> 0f; else -> 0.5f } }
+    }
+
+    @Test
+    fun partialEraseCutsTheMiddleOutExactly() {
+        val pieces = InkEdit.erase(line(100f), 50f, 0f, 15f)!!
+        assertEquals(2, pieces.size)
+        // Left piece ends where the stroke enters the circle; right piece starts where it leaves.
+        assertEquals(35f, pieces[0][pieces[0].size - 3], 1e-3f)
+        assertEquals(65f, pieces[1][0], 1e-3f)
+        assertEquals(0f, pieces[0][0], 1e-3f)
+        assertEquals(100f, pieces[1][pieces[1].size - 3], 1e-3f)
+    }
+
+    @Test
+    fun partialEraseBetweenTwoPointsAndAtTheEnds() {
+        // Circle between two far-apart points still cuts the segment.
+        val two = floatArrayOf(0f, 0f, 1f, 100f, 0f, 1f)
+        val cut = InkEdit.erase(two, 50f, 0f, 5f)!!
+        assertEquals(2, cut.size)
+        assertEquals(45f, cut[0][3], 1e-3f)
+        assertEquals(55f, cut[1][0], 1e-3f)
+        // Rubbing the end shortens the stroke.
+        val end = InkEdit.erase(line(100f), 100f, 0f, 20f)!!
+        assertEquals(1, end.size)
+        assertEquals(80f, end[0][end[0].size - 3], 1e-3f)
+        // All of it inside: nothing left. Nowhere near: untouched.
+        assertTrue(InkEdit.erase(line(20f), 10f, 0f, 50f)!!.isEmpty())
+        assertNull(InkEdit.erase(line(100f), 50f, 40f, 15f))
+        // Pressure is interpolated at the cut.
+        val pressured = floatArrayOf(0f, 0f, 0f, 100f, 0f, 1f)
+        assertEquals(0.45f, InkEdit.erase(pressured, 50f, 0f, 5f)!![0][5], 1e-3f)
+    }
+
+    // ------------------------------------------------------------------ lasso
+
+    @Test
+    fun lassoNeedsMostOfTheStrokeInside() {
+        val square = floatArrayOf(0f, -10f, 60f, -10f, 60f, 10f, 0f, 10f)
+        assertTrue(InkEdit.inLasso(square, line(100f)))      // 7 of 11 points inside
+        assertFalse(InkEdit.inLasso(square, line(200f)))     // 7 of 21
+        assertFalse(InkEdit.inLasso(floatArrayOf(0f, 0f, 1f, 1f), line(10f))) // not a polygon
+    }
+
+    @Test
+    fun transformMovesScalesAndRotatesInk() {
+        val s = Stroke("s", StrokeTool.PEN, 0, 4f, floatArrayOf(10f, 0f, 0.5f, 20f, 0f, 0.5f))
+        // Scale ×2 about the origin, then move by (5, 7).
+        val t = InkEdit.transform(s, 2f, 0f, 0f, 2f, 5f, 7f)
+        assertArrayEquals(floatArrayOf(25f, 7f, 0.5f, 45f, 7f, 0.5f), t.points, 1e-4f)
+        assertEquals(8f, t.width, 1e-4f)
+        assertEquals("s", t.id)
+        // Rotate 90° clockwise: (x, y) -> (-y, x); width unchanged.
+        val r = InkEdit.transform(s, 0f, 1f, -1f, 0f, 0f, 0f)
+        assertArrayEquals(floatArrayOf(0f, 10f, 0.5f, 0f, 20f, 0.5f), r.points, 1e-4f)
+        assertEquals(4f, r.width, 1e-4f)
+    }
+
+    @Test
+    fun recolourKeepsTransparency() {
+        val hl = Stroke("h", StrokeTool.HIGHLIGHTER, 0x66FFEB3B, 20f, floatArrayOf(0f, 0f, 1f), anchorId = "img")
+        val red = InkEdit.recolored(hl, 0xFFE53935.toInt())
+        assertEquals(0x66E53935, red.color)
+        assertEquals("img", red.anchorId)
+        val pen = Stroke("p", StrokeTool.PEN, 0xFF212121.toInt(), 3f, floatArrayOf(0f, 0f, 1f))
+        assertEquals(0xFF1E60D6.toInt(), InkEdit.recolored(pen, 0xFF1E60D6.toInt()).color)
+    }
+
+    @Test
+    fun anchoringAndUnanchoringAreInverse() {
+        val img = ImageItem("img", "a.jpg", 50f, 20f, 200f, 100f, pinned = true, rotation = 30f)
+        val s = Stroke("s", StrokeTool.PEN, 0, 3f, floatArrayOf(120f, 60f, 0.5f, 140f, 80f, 0.5f))
+        val back = Geometry.anchoredToPage(Geometry.anchorTo(s, img), img)
+        assertArrayEquals(s.points, back.points, 1e-3f)
+        assertEquals(3f, back.width, 1e-4f)
+    }
+
+    // ------------------------------------------------------------------ dark pages
+
+    @Test
+    fun darkInkInvertsBrightnessButKeepsHue() {
+        assertEquals(0xFFFFFFFF.toInt(), DarkInk.map(0xFF000000.toInt()))
+        assertEquals(0xFF000000.toInt(), DarkInk.map(0xFFFFFFFF.toInt()))
+        assertEquals(0x80, DarkInk.map(0x80000000.toInt()) ushr 24) // alpha kept
+        // Dark blue ink becomes a light blue (blue stays the strongest channel).
+        val blue = DarkInk.map(0xFF1E60D6.toInt())
+        val r = (blue shr 16) and 0xFF; val g = (blue shr 8) and 0xFF; val b = blue and 0xFF
+        assertTrue(b > g && g > r && r > 60)
+        // Every paper colour turns dark but not black.
+        for (c in PaperColors.ALL) {
+            val p = DarkInk.paper(c)
+            val lum = ((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF)
+            assertTrue("paper $c -> $p", lum in 45..200)
+        }
     }
 }

@@ -14,6 +14,17 @@
     <string name="tool_highlighter">Highlighter</string>
     <string name="tool_eraser">Eraser</string>
     <string name="tool_text">Text</string>
+    <string name="tool_lasso">Lasso select</string>
+    <string name="lasso_hint">Draw a loop around ink to select it</string>
+    <string name="lasso_selected_hint">Drag to move · corner to resize · top handle to rotate</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="eraser_partial">Partial</string>
+    <string name="eraser_whole">Whole stroke</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="dark_pages">Dark pages in dark mode</string>
     <string name="insert_image">Picture</string>
     <string name="size">Size</string>
     <string name="color_swatch">Colour</string>

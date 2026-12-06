@@ -15,6 +15,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.inknotes.app.R
 import com.inknotes.app.canvas.NoteRenderer
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PaperColors
 
@@ -24,7 +25,7 @@ import com.inknotes.app.model.PaperColors
  */
 object PaperColorDialog {
 
-    fun show(context: Context, current: Int, pattern: PageBackground, onPick: (Int) -> Unit) {
+    fun show(context: Context, current: Int, pattern: PageBackground, dark: Boolean, onPick: (Int) -> Unit) {
         val density = context.resources.displayMetrics.density
         val names = context.resources.getStringArray(R.array.paper_color_names)
         val columns = if (context.resources.configuration.screenWidthDp >= 600) 6 else 4
@@ -52,7 +53,7 @@ object PaperColorDialog {
                 }
             }
             val size = (52 * density).toInt()
-            cell.addView(PaperSwatch(context, color, pattern, color == current), LinearLayout.LayoutParams(size, size))
+            cell.addView(PaperSwatch(context, color, pattern, color == current, dark), LinearLayout.LayoutParams(size, size))
             cell.addView(TextView(context).apply {
                 text = names.getOrNull(i) ?: ""
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -74,15 +75,19 @@ object PaperColorDialog {
 
     /** A small sheet of paper in [color], ruled like the note; ringed when [selected]. */
     private class PaperSwatch(
-        context: Context, private val color: Int, private val pattern: PageBackground, private val selected: Boolean,
+        context: Context, color: Int, private val pattern: PageBackground, private val selected: Boolean,
+        dark: Boolean,
     ) : View(context) {
+        /** Shown as it will look: dark pages show the dark version of the colour. */
+        private val shown = if (dark) DarkInk.paper(color) else color
         private val d = context.resources.displayMetrics.density
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = this@PaperSwatch.color }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = shown }
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 1f * d; this.color = Color.argb(70, 0, 0, 0)
+            style = Paint.Style.STROKE; strokeWidth = 1f * d
+            this.color = if (dark) Color.argb(90, 255, 255, 255) else Color.argb(70, 0, 0, 0)
         }
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeWidth = 1f * d; this.color = NoteRenderer.lineColorFor(this@PaperSwatch.color)
+            strokeWidth = 1f * d; this.color = NoteRenderer.lineColorFor(shown)
         }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = 3f * d; this.color = Color.rgb(0x1E, 0x88, 0xE5)

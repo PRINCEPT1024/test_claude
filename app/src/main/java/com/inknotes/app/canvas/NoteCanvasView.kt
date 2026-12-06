@@ -19,8 +19,11 @@ import androidx.core.content.ContextCompat
 import com.inknotes.app.R
 import com.inknotes.app.model.BoxObject
 import com.inknotes.app.model.CropMask
+import com.inknotes.app.model.CropMath
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
+import com.inknotes.app.model.InkEdit
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.PageObject
@@ -38,7 +41,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, TEXT }
+enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, LASSO, TEXT }
 
 /**
  * Infinite (or paged), zoomable note page that accepts ink (stylus or finger), text boxes
@@ -79,6 +82,8 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onSelectionChanged() {}
         /** Crop mode started or ended. */
         fun onCropModeChanged(active: Boolean) {}
+        /** Ink was lassoed, or the lasso selection was cleared. */
+        fun onLassoSelectionChanged(hasSelection: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -87,6 +92,7 @@ class NoteCanvasView @JvmOverloads constructor(
     var document: NoteDocument? = null
         set(value) {
             if (crop != null) endCrop()
+            clearLassoSelection()
             field = value
             selectedId = null
             undoStack.clear(); redoStack.clear()
@@ -103,8 +109,21 @@ class NoteCanvasView @JvmOverloads constructor(
 
     var tool: Tool = Tool.PEN
         set(value) {
+            if (value != field) clearLassoSelection()
             field = value
             invalidate()
+        }
+
+    /** Eraser rubs out only the ink under it (true) or whole strokes (false). */
+    var partialEraser: Boolean = true
+
+    /** Show pages dark (display only; see [NoteRenderer.darkPages]). */
+    var darkPages: Boolean = false
+        set(value) {
+            if (value == field) return
+            field = value
+            renderer.darkPages = value
+            invalidateBase()
         }
 
     var penColor: Int = Color.BLACK
@@ -408,6 +427,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (undoStack.isEmpty() || document == null) return
         cancelGesture()
         if (crop != null) endCrop()
+        clearLassoSelection()
         redoStack.addLast(snapshot())
         restore(undoStack.removeLast())
     }
@@ -416,6 +436,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (redoStack.isEmpty() || document == null) return
         cancelGesture()
         if (crop != null) endCrop()
+        clearLassoSelection()
         undoStack.addLast(snapshot())
         restore(redoStack.removeLast())
     }
@@ -711,7 +732,7 @@ class NoteCanvasView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         val d = document
         if (d == null) {
-            canvas.drawColor(renderer.paperColor); return
+            canvas.drawColor(if (darkPages) DarkInk.paper(renderer.paperColor) else renderer.paperColor); return
         }
         visibleRect.set(toPageX(0f), toPageY(0f), toPageX(width.toFloat()), toPageY(height.toFloat()))
         if (scale != notifiedScale || tx != notifiedTx || ty != notifiedTy || width != notifiedW || height != notifiedH) {
@@ -737,7 +758,18 @@ class NoteCanvasView @JvmOverloads constructor(
         renderer.drawFloatingLayer(canvas, d, bitmapProvider)
         if (gesture == Gesture.DRAW && liveCount > 0) {
             val t = if (tool == Tool.HIGHLIGHTER) StrokeTool.HIGHLIGHTER else StrokeTool.PEN
-            renderer.drawInk(canvas, t, liveColor, liveWidth, livePoints, liveCount)
+            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, livePoints, liveCount)
+        }
+        if (renderer.hiddenStrokeIds.isNotEmpty()) {
+            // Lassoed ink being moved: drawn here, transformed, instead of in the page layer.
+            canvas.save()
+            canvas.concat(lassoMatrix)
+            for (ls in lassoStrokes) {
+                val s = ls.page
+                if (ls.anchored) renderer.drawInk(canvas, s.tool, s.color, s.width, s.points, s.pointCount)
+                else renderer.drawStroke(canvas, s)
+            }
+            canvas.restore()
         }
         val c = crop
         if (c != null) {
@@ -840,6 +872,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (gesture == Gesture.ERASE && eraserVisible) {
             canvas.drawCircle(lastX, lastY, eraserRadius * scale, eraserPaint)
         }
+        drawLassoOverlay(canvas)
     }
 
     private fun pinnedObjects(d: NoteDocument): List<PageObject> =
@@ -931,7 +964,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private enum class Gesture {
         NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP,
-        CROP,
+        CROP, LASSO_DRAW, LASSO_MOVE, LASSO_SCALE, LASSO_ROTATE,
     }
 
     private enum class Button { DELETE, PIN, UNPIN_BADGE, CROP_BADGE, EDIT_TEXT, ROTATE_90 }
@@ -1034,8 +1067,9 @@ class NoteCanvasView @JvmOverloads constructor(
             return
         }
 
-        // 1. Handles and buttons of the current selection.
+        // 1. Handles and buttons of the current selection; the lassoed ink.
         if (hitSelectionHandles(x, y)) return
+        if (!stylusErases && hitLasso(x, y)) return
 
         // 2. Badges on pinned objects: pin -> unpin; crop -> crop mode.
         for (o in pinnedObjects(d).asReversed()) {
@@ -1062,6 +1096,7 @@ class NoteCanvasView @JvmOverloads constructor(
             val slop = 8f / scale
             for (o in floatingObjects(d).asReversed()) {
                 if (hitObject(o, px, py, if (o is TextItem) slop else 0f)) {
+                    clearLassoSelection()
                     activeWasSelected = selectedId == o.id
                     selectedId = o.id
                     activeObj = o
@@ -1083,6 +1118,7 @@ class NoteCanvasView @JvmOverloads constructor(
             selectedId = null
             invalidate()
         }
+        clearLassoSelection()
 
         // 5. Palm rejection: with stylus-only on, fingers navigate instead of writing
         //    (but a finger can still tap to place a text box).
@@ -1104,6 +1140,12 @@ class NoteCanvasView @JvmOverloads constructor(
                 eraseAt(px, py, d)
             }
             tool == Tool.TEXT -> gesture = Gesture.TEXT_TAP
+            tool == Tool.LASSO -> {
+                gesture = Gesture.LASSO_DRAW
+                lassoCount = 0
+                addLassoPoint(px, py)
+                invalidate()
+            }
             tool == Tool.PEN || tool == Tool.HIGHLIGHTER -> {
                 gesture = Gesture.DRAW
                 drawingWithStylus = isStylus
@@ -1207,6 +1249,19 @@ class NoteCanvasView @JvmOverloads constructor(
             Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
             Gesture.PINCH, Gesture.PINCH_ITEM -> resetPinchTracking(ev, -1)
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM -> Unit
+            Gesture.LASSO_DRAW -> {
+                // A second finger soon after starting means zoom/scroll, not a lasso.
+                if (!activeIsStylus && (SystemClock.uptimeMillis() - downTime < 250 || lassoCount < 6)) {
+                    lassoCount = 0
+                    beginPinch(ev, Gesture.PINCH)
+                }
+            }
+            Gesture.LASSO_MOVE, Gesture.LASSO_SCALE, Gesture.LASSO_ROTATE -> {
+                if (!gestureModified) {
+                    endLassoTransform(false)
+                    beginPinch(ev, Gesture.PINCH)
+                }
+            }
             Gesture.CROP -> {
                 // A second finger means zoom/scroll: undo the crop drag it interrupted.
                 crop?.cancelDrag()
@@ -1376,6 +1431,19 @@ class NoteCanvasView @JvmOverloads constructor(
                 o.rotation = Geometry.snapRotation(rotateStartValue + angle - rotateStartAngle)
                 invalidate()
             }
+            Gesture.LASSO_DRAW -> {
+                for (h in 0 until ev.historySize) {
+                    addLassoPoint(toPageX(ev.getHistoricalX(idx, h)), toPageY(ev.getHistoricalY(idx, h)))
+                }
+                addLassoPoint(toPageX(x), toPageY(y))
+                invalidate()
+            }
+            Gesture.LASSO_MOVE, Gesture.LASSO_SCALE, Gesture.LASSO_ROTATE -> {
+                if (!gestureModified && hypot(x - downX, y - downY) < touchSlop) return
+                markModified()
+                moveLasso(x, y)
+                invalidate()
+            }
             Gesture.BUTTON, Gesture.NONE -> Unit
         }
         lastX = x
@@ -1433,6 +1501,8 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun finishGesture(x: Float, y: Float, d: NoteDocument) {
         when (gesture) {
             Gesture.CROP -> crop?.up(cropMapper)
+            Gesture.LASSO_DRAW -> finishLassoDraw(d)
+            Gesture.LASSO_MOVE, Gesture.LASSO_SCALE, Gesture.LASSO_ROTATE -> endLassoTransform(gestureModified)
             Gesture.DRAW -> commitLiveStroke(d)
             Gesture.ERASE -> finishErase()
             Gesture.TEXT_TAP -> {
@@ -1482,6 +1552,10 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun cancelGesture() {
         if (gesture == Gesture.ERASE) finishErase()
         if (gesture == Gesture.CROP) crop?.cancelDrag()
+        if (gesture == Gesture.LASSO_DRAW) lassoCount = 0
+        if (gesture == Gesture.LASSO_MOVE || gesture == Gesture.LASSO_SCALE || gesture == Gesture.LASSO_ROTATE) {
+            endLassoTransform(gestureModified)
+        }
         if (gesture == Gesture.MOVE_ITEM || gesture == Gesture.RESIZE_ITEM ||
             gesture == Gesture.PINCH_ITEM || gesture == Gesture.ROTATE_ITEM
         ) {
@@ -1540,20 +1614,38 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun eraseAt(px: Float, py: Float, d: NoteDocument) {
         val r = eraserRadius
-        val removed = d.strokes.removeAll { s ->
+        var removed = false
+        var i = 0
+        while (i < d.strokes.size) {
+            val s = d.strokes[i]
             val anchor = s.anchorId
-            if (anchor == null) {
-                Geometry.strokeHit(s, px, py, r)
-            } else {
-                val img = d.image(anchor)
+            var img: ImageItem? = null
+            if (anchor != null) {
+                img = d.image(anchor)
                 // Ink on a floating (unpinned) picture is protected while erasing.
-                if (img == null || !img.pinned) return@removeAll false
+                if (img == null || !img.pinned) { i++; continue }
                 val b = Geometry.rotatedBounds(img.x, img.y, img.width, img.height, img.rotation)
-                if (px < b[0] - r || px > b[2] + r || py < b[1] - r || py > b[3] + r) return@removeAll false
-                Geometry.strokeHit(Geometry.anchoredToPage(s, img), px, py, r)
+                if (px < b[0] - r || px > b[2] + r || py < b[1] - r || py > b[3] + r) { i++; continue }
+            }
+            val page = if (img != null) Geometry.anchoredToPage(s, img) else s
+            if (!Geometry.strokeHit(page, px, py, r)) { i++; continue }
+            if (!partialEraser) {
+                d.strokes.removeAt(i)
+                removed = true
+                continue
+            }
+            // Partial: cut out the part under the eraser, keep the rest as new strokes.
+            val pieces = InkEdit.erase(page.points, px, py, r + page.width / 2f)
+            if (pieces == null) { i++; continue }
+            d.strokes.removeAt(i)
+            removed = true
+            for (pts in pieces) {
+                val free = Stroke(newId(), s.tool, s.color, page.width, pts)
+                d.strokes.add(i++, if (img != null) Geometry.anchorTo(free, img) else free)
             }
         }
         if (removed) {
+            clearLassoSelection()
             eraseSnapshot?.let { pushUndo(it) }
             eraseSnapshot = null
             invalidateBase()
@@ -1563,6 +1655,273 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private fun finishErase() {
         eraseSnapshot = null
+    }
+
+    // ------------------------------------------------------------------ lasso
+
+    /** A lassoed stroke and its page-space copy (anchored ink converted out of its picture). */
+    private class LassoStroke(val id: String, val page: Stroke, val anchored: Boolean)
+
+    private var lassoIds: Set<String> = emptySet()
+    private var lassoStrokes: List<LassoStroke> = emptyList()
+    private val lassoBounds = RectF()
+    private val lassoMatrix = Matrix()
+    private val lassoStartBounds = RectF()
+    private var lassoStartDist = 1f
+    private var lassoAnchorX = 0f
+    private var lassoAnchorY = 0f
+    private var lassoPts = FloatArray(512)
+    private var lassoCount = 0
+    private val lassoPath = Path()
+    private val lassoBoxPts = FloatArray(8)
+    private val lassoLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = ACCENT
+        strokeWidth = 2f * density
+        strokeJoin = Paint.Join.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(6f * density, 5f * density), 0f)
+    }
+    private val lassoFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(0x1A, 0x1E, 0x88, 0xE5) }
+
+    val hasLassoSelection: Boolean get() = lassoIds.isNotEmpty()
+
+    fun clearLassoSelection() {
+        if (lassoIds.isEmpty() && lassoCount == 0) return
+        lassoIds = emptySet()
+        lassoStrokes = emptyList()
+        lassoCount = 0
+        lassoMatrix.reset()
+        if (renderer.hiddenStrokeIds.isNotEmpty()) {
+            renderer.hiddenStrokeIds = emptySet()
+            invalidateBase()
+        } else invalidate()
+        listener?.onLassoSelectionChanged(false)
+    }
+
+    /** Remove the lassoed ink. */
+    fun deleteLassoSelection() {
+        val d = document ?: return
+        if (lassoIds.isEmpty()) return
+        pushUndo()
+        val ids = lassoIds
+        d.strokes.removeAll { it.id in ids }
+        clearLassoSelection()
+        changed()
+    }
+
+    /** Copy the lassoed ink (offset a little); the copy becomes the selection. */
+    fun duplicateLassoSelection() {
+        val d = document ?: return
+        if (lassoStrokes.isEmpty()) return
+        pushUndo()
+        val off = 24f
+        val copies = lassoStrokes.map { ls ->
+            Geometry.anchorIfOnPinnedImage(InkEdit.transform(ls.page, 1f, 0f, 0f, 1f, off, off, newId()), d.images)
+        }
+        d.strokes += copies
+        selectLasso(d, copies.mapTo(LinkedHashSet()) { it.id })
+        changed()
+    }
+
+    /** Give the lassoed ink a new colour (highlighter ink keeps its transparency). */
+    fun recolorLassoSelection(color: Int) {
+        val d = document ?: return
+        if (lassoIds.isEmpty()) return
+        if (d.strokes.none { it.id in lassoIds && InkEdit.recolored(it, color) !== it }) return
+        pushUndo()
+        for (i in d.strokes.indices) {
+            val s = d.strokes[i]
+            if (s.id in lassoIds) d.strokes[i] = InkEdit.recolored(s, color)
+        }
+        selectLasso(d, lassoIds)
+        changed()
+    }
+
+    private fun addLassoPoint(x: Float, y: Float) {
+        if (lassoCount > 0) {
+            val dx = x - lassoPts[lassoCount * 2 - 2]
+            val dy = y - lassoPts[lassoCount * 2 - 1]
+            val minDist = 2f * density / scale
+            if (dx * dx + dy * dy < minDist * minDist) return
+        }
+        if ((lassoCount + 1) * 2 > lassoPts.size) lassoPts = lassoPts.copyOf(lassoPts.size * 2)
+        lassoPts[lassoCount * 2] = x
+        lassoPts[lassoCount * 2 + 1] = y
+        lassoCount++
+    }
+
+    /** Page-space copy of a stroke, or null when it can't be lassoed (ink on a floating picture). */
+    private fun pageCopy(d: NoteDocument, s: Stroke): LassoStroke? {
+        val anchor = s.anchorId ?: return LassoStroke(s.id, s, false)
+        val img = d.image(anchor)?.takeIf { it.pinned } ?: return null
+        return LassoStroke(s.id, Geometry.anchoredToPage(s, img), true)
+    }
+
+    private fun finishLassoDraw(d: NoteDocument) {
+        val n = lassoCount
+        lassoCount = 0
+        if (n < 3) { invalidate(); return }
+        val poly = lassoPts.copyOf(n * 2)
+        val lb = CropMath.bounds(poly)
+        val ids = LinkedHashSet<String>()
+        for (s in d.strokes) {
+            val ls = pageCopy(d, s) ?: continue
+            val b = ls.page.bounds
+            if (b[2] < lb[0] || b[0] > lb[2] || b[3] < lb[1] || b[1] > lb[3]) continue
+            if (InkEdit.inLasso(poly, ls.page.points)) ids += s.id
+        }
+        selectLasso(d, ids)
+    }
+
+    /** Make [ids] the lasso selection and work out its bounds. */
+    private fun selectLasso(d: NoteDocument, ids: Set<String>) {
+        lassoStrokes = d.strokes.filter { it.id in ids }.mapNotNull { pageCopy(d, it) }
+        lassoIds = lassoStrokes.mapTo(LinkedHashSet()) { it.id }
+        lassoMatrix.reset()
+        if (lassoStrokes.isNotEmpty()) {
+            var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+            for (ls in lassoStrokes) {
+                val sb = ls.page.bounds
+                val half = ls.page.width / 2f
+                l = min(l, sb[0] - half); t = min(t, sb[1] - half)
+                r = max(r, sb[2] + half); b = max(b, sb[3] + half)
+            }
+            lassoBounds.set(l, t, r, b)
+        }
+        invalidate()
+        listener?.onLassoSelectionChanged(lassoIds.isNotEmpty())
+    }
+
+    /** Screen positions of the lasso box corners (tl, tr, br, bl), following the live transform. */
+    private fun lassoCorners(): FloatArray {
+        val pad = 6f * density / scale
+        val r = lassoBounds
+        val p = lassoBoxPts
+        p[0] = r.left - pad; p[1] = r.top - pad
+        p[2] = r.right + pad; p[3] = r.top - pad
+        p[4] = r.right + pad; p[5] = r.bottom + pad
+        p[6] = r.left - pad; p[7] = r.bottom + pad
+        lassoMatrix.mapPoints(p)
+        for (i in 0 until 4) {
+            p[2 * i] = toScreenX(p[2 * i]); p[2 * i + 1] = toScreenY(p[2 * i + 1])
+        }
+        return p
+    }
+
+    /** Rotation handle: above the middle of the box's top edge. */
+    private fun lassoRotateHandle(c: FloatArray, out: FloatArray): FloatArray {
+        val mx = (c[0] + c[2]) / 2f
+        val my = (c[1] + c[3]) / 2f
+        // Outward normal of the top edge (towards the outside of the box).
+        var nx = c[1] - c[3]
+        var ny = c[2] - c[0]
+        val len = hypot(nx, ny).takeIf { it > 0f } ?: 1f
+        nx /= len; ny /= len
+        // Make sure it points away from the bottom edge.
+        val bx = (c[4] + c[6]) / 2f - mx
+        val by = (c[5] + c[7]) / 2f - my
+        if (nx * bx + ny * by > 0f) { nx = -nx; ny = -ny }
+        out[0] = mx + nx * rotateHandleOffset
+        out[1] = my + ny * rotateHandleOffset
+        return out
+    }
+
+    private fun drawLassoOverlay(canvas: Canvas) {
+        if (gesture == Gesture.LASSO_DRAW && lassoCount > 1) {
+            lassoPath.rewind()
+            lassoPath.moveTo(toScreenX(lassoPts[0]), toScreenY(lassoPts[1]))
+            for (i in 1 until lassoCount) lassoPath.lineTo(toScreenX(lassoPts[2 * i]), toScreenY(lassoPts[2 * i + 1]))
+            lassoPath.close()
+            canvas.drawPath(lassoPath, lassoFillPaint)
+            canvas.drawPath(lassoPath, lassoLinePaint)
+        }
+        if (lassoIds.isEmpty()) return
+        val c = lassoCorners()
+        lassoPath.rewind()
+        lassoPath.moveTo(c[0], c[1])
+        lassoPath.lineTo(c[2], c[3]); lassoPath.lineTo(c[4], c[5]); lassoPath.lineTo(c[6], c[7])
+        lassoPath.close()
+        canvas.drawPath(lassoPath, lassoFillPaint)
+        canvas.drawPath(lassoPath, selectionPaint)
+        val rot = lassoRotateHandle(c, FloatArray(2))
+        canvas.drawLine((c[0] + c[2]) / 2f, (c[1] + c[3]) / 2f, rot[0], rot[1], linkPaint)
+        drawButton(canvas, rot[0], rot[1], buttonPaint, iconRotateFree)
+        drawButton(canvas, c[4], c[5], buttonPaint, iconResize)
+    }
+
+    /** Start moving, scaling or rotating the lassoed ink if the touch is on it. */
+    private fun hitLasso(x: Float, y: Float): Boolean {
+        if (lassoIds.isEmpty() || tool != Tool.LASSO) return false
+        val c = lassoCorners()
+        val rot = lassoRotateHandle(c, FloatArray(2))
+        val g = when {
+            hypot(x - c[4], y - c[5]) <= handleTouchRadius -> Gesture.LASSO_SCALE
+            hypot(x - rot[0], y - rot[1]) <= handleTouchRadius -> Gesture.LASSO_ROTATE
+            lassoBounds.contains(toPageX(x), toPageY(y)) -> Gesture.LASSO_MOVE
+            else -> return false
+        }
+        gesture = g
+        pendingSnapshot = snapshot()
+        lassoMatrix.reset()
+        lassoStartBounds.set(lassoBounds)
+        lassoAnchorX = lassoBounds.left
+        lassoAnchorY = lassoBounds.top
+        when (g) {
+            Gesture.LASSO_SCALE ->
+                lassoStartDist = max(1f, hypot(toPageX(x) - lassoAnchorX, toPageY(y) - lassoAnchorY))
+            Gesture.LASSO_ROTATE -> {
+                rotateStartAngle = angleDeg(toPageX(x) - lassoBounds.centerX(), toPageY(y) - lassoBounds.centerY())
+            }
+            else -> Unit
+        }
+        // The ink is drawn live (transformed) instead of from the page layer.
+        renderer.hiddenStrokeIds = lassoIds
+        invalidateBase()
+        return true
+    }
+
+    private fun moveLasso(x: Float, y: Float) {
+        val px = toPageX(x)
+        val py = toPageY(y)
+        when (gesture) {
+            Gesture.LASSO_MOVE -> lassoMatrix.setTranslate(px - toPageX(downX), py - toPageY(downY))
+            Gesture.LASSO_SCALE -> {
+                val f = (hypot(px - lassoAnchorX, py - lassoAnchorY) / lassoStartDist).coerceIn(0.1f, 10f)
+                lassoMatrix.setScale(f, f, lassoAnchorX, lassoAnchorY)
+            }
+            Gesture.LASSO_ROTATE -> {
+                val cx = lassoStartBounds.centerX()
+                val cy = lassoStartBounds.centerY()
+                val a = Geometry.snapRotation(angleDeg(px - cx, py - cy) - rotateStartAngle)
+                lassoMatrix.setRotate(a, cx, cy)
+            }
+            else -> Unit
+        }
+    }
+
+    /** Finish a lasso move/scale/rotate; [apply] writes the transform into the note. */
+    private fun endLassoTransform(apply: Boolean) {
+        val d = document
+        renderer.hiddenStrokeIds = emptySet()
+        if (apply && d != null && !lassoMatrix.isIdentity) {
+            val v = FloatArray(9)
+            lassoMatrix.getValues(v)
+            val moved = HashMap<String, Stroke>()
+            for (ls in lassoStrokes) {
+                val t = InkEdit.transform(
+                    ls.page, v[Matrix.MSCALE_X], v[Matrix.MSKEW_Y], v[Matrix.MSKEW_X], v[Matrix.MSCALE_Y],
+                    v[Matrix.MTRANS_X], v[Matrix.MTRANS_Y],
+                )
+                // Ink that lands on a pinned picture belongs to it again.
+                moved[ls.id] = Geometry.anchorIfOnPinnedImage(t, d.images)
+            }
+            for (i in d.strokes.indices) moved[d.strokes[i].id]?.let { d.strokes[i] = it }
+            selectLasso(d, lassoIds)
+            changed()
+        } else {
+            lassoMatrix.reset()
+            invalidateBase()
+        }
     }
 
     override fun onDetachedFromWindow() {

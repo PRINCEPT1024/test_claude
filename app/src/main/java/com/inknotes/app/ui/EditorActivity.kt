@@ -42,6 +42,7 @@ import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
@@ -79,6 +80,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var shapeLineStyleButton: MaterialButton
     private lateinit var cropBar: View
     private lateinit var cropModeGroup: MaterialButtonToggleGroup
+    private lateinit var eraserModeGroup: MaterialButtonToggleGroup
+    private lateinit var lassoHint: TextView
+    private lateinit var lassoDuplicate: MaterialButton
+    private lateinit var lassoDelete: MaterialButton
     private lateinit var textController: TextEditingController
 
     private var doc: NoteDocument? = null
@@ -173,6 +178,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         shapeTarget.addOnButtonCheckedListener { _, _, isChecked -> if (isChecked) refreshOptionsBar() }
         shapeLineStyleButton.setOnClickListener { showLineStyleMenu() }
         setupCropBar()
+        setupEraserAndLasso()
         textController = TextEditingController(
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
@@ -181,7 +187,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         canvasView.listener = this
         canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
         canvasView.bitmapProvider = BitmapProvider { name -> loadBitmap(name) }
+        canvasView.partialEraser = prefs.getBoolean(KEY_PARTIAL_ERASER, true)
+        eraserModeGroup.check(if (canvasView.partialEraser) R.id.eraser_partial else R.id.eraser_whole)
         applyToolSettings()
+        applyDarkPages()
 
         setupToolButtons()
         sizeSlider.addOnChangeListener { _, value, fromUser ->
@@ -195,7 +204,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 Tool.PEN -> penWidth = value
                 Tool.HIGHLIGHTER -> highlighterWidth = value
                 Tool.ERASER -> eraserRadius = value
-                Tool.TEXT, Tool.SELECT -> Unit
+                Tool.TEXT, Tool.SELECT, Tool.LASSO -> Unit
             }
             applyToolSettings()
         }
@@ -233,6 +242,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 R.id.tool_pen -> Tool.PEN
                 R.id.tool_highlighter -> Tool.HIGHLIGHTER
                 R.id.tool_eraser -> Tool.ERASER
+                R.id.tool_lasso -> Tool.LASSO
                 R.id.tool_text -> Tool.TEXT
                 else -> Tool.PEN
             }
@@ -272,11 +282,18 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val shapeMode = shape != null
         val textMode = !shapeMode && (tool == Tool.TEXT || textController.isActive)
         optionsBar.isVisible = tool != Tool.SELECT || textMode || shapeMode
-        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode
-        // Text uses the size menu in the format bar instead of the slider.
-        sizeSlider.isVisible = !textMode
+        val lassoMode = !textMode && !shapeMode && tool == Tool.LASSO
+        val lassoSelected = lassoMode && canvasView.hasLassoSelection
+        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode || lassoSelected
+        // Text uses the size menu in the format bar instead of the slider; the lasso has none.
+        sizeSlider.isVisible = !textMode && !lassoMode
         textFormatBar.isVisible = textMode
         shapeBar.isVisible = shapeMode
+        eraserModeGroup.isVisible = !textMode && !shapeMode && tool == Tool.ERASER
+        lassoHint.isVisible = lassoMode
+        lassoHint.setText(if (lassoSelected) R.string.lasso_selected_hint else R.string.lasso_hint)
+        lassoDuplicate.isVisible = lassoSelected
+        lassoDelete.isVisible = lassoSelected
 
         val (from, to, value) = when {
             shape != null -> Triple(1f, 24f, shape.style.outlineWidth)
@@ -309,6 +326,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 colors = if (shape.kind.isLine) PEN_COLORS else OUTLINE_COLORS
                 current = if (st.outline || shape.kind.isLine) st.outlineColor else NONE
             }
+        } else if (lassoSelected) {
+            colors = PEN_COLORS
+            current = NONE // a recolour action: nothing is "current"
         } else {
             colors = if (tool == Tool.HIGHLIGHTER && !textMode) HIGHLIGHTER_COLORS else PEN_COLORS
             current = when {
@@ -328,8 +348,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         swatchRow.removeAllViews()
         val size = resources.getDimensionPixelSize(R.dimen.swatch_size)
         val margin = resources.getDimensionPixelSize(R.dimen.swatch_margin)
+        // On dark pages, colours look the way they'll be drawn (highlighters aren't changed).
+        val dark = canvasView.darkPages && colors !== HIGHLIGHTER_COLORS
         for (c in colors) {
-            val v = SwatchView(this, c, c == current)
+            val v = SwatchView(this, c, c == current, dark)
             v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = margin }
             v.contentDescription = getString(
                 when {
@@ -341,6 +363,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             v.setOnClickListener {
                 when {
                     selectedShape() != null -> setShapeColor(c)
+                    canvasView.tool == Tool.LASSO && canvasView.hasLassoSelection -> {
+                        canvasView.recolorLassoSelection(c)
+                        return@setOnClickListener
+                    }
                     canvasView.tool == Tool.TEXT || textController.isActive -> textController.setColor(c)
                     canvasView.tool == Tool.HIGHLIGHTER -> highlighterColor = c
                     else -> penColor = c
@@ -461,6 +487,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        menu.findItem(R.id.action_dark_pages)?.let {
+            // Only matters while the app is dark.
+            it.isVisible = ThemeSettings.isNight(this)
+            it.isChecked = ThemeSettings.darkPagesEnabled(this)
+        }
         menu.findItem(layoutMenuId(doc?.layout ?: PageLayout.INFINITE))?.isChecked = true
         val bg = doc?.background
         menu.findItem(
@@ -482,6 +513,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_page_color -> showPaperColorDialog()
+            R.id.action_theme -> { textController.finish(); ThemeSettings.showDialog(this) }
+            R.id.action_dark_pages -> {
+                ThemeSettings.setDarkPagesEnabled(this, !ThemeSettings.darkPagesEnabled(this))
+                applyDarkPages()
+                invalidateOptionsMenu()
+            }
             R.id.bg_plain -> setBackgroundStyle(PageBackground.PLAIN)
             R.id.bg_ruled -> setBackgroundStyle(PageBackground.RULED)
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
@@ -576,7 +613,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun showPaperColorDialog() {
         val d = doc ?: return
-        PaperColorDialog.show(this, d.paperColor, d.background) { color -> setPaperColor(color) }
+        PaperColorDialog.show(this, d.paperColor, d.background, canvasView.darkPages) { color -> setPaperColor(color) }
     }
 
     private fun setPaperColor(color: Int) {
@@ -648,6 +685,44 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onSelectionChanged() {
         textController.refreshFormatBar()
+        refreshOptionsBar()
+    }
+
+    override fun onLassoSelectionChanged(hasSelection: Boolean) {
+        refreshOptionsBar()
+    }
+
+    // ------------------------------------------------------------------ eraser, lasso, dark pages
+
+    private fun setupEraserAndLasso() {
+        eraserModeGroup = findViewById(R.id.eraser_mode)
+        eraserModeGroup.addOnButtonCheckedListener { _, id, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            val partial = id == R.id.eraser_partial
+            canvasView.partialEraser = partial
+            prefs.edit().putBoolean(KEY_PARTIAL_ERASER, partial).apply()
+        }
+        lassoHint = findViewById(R.id.lasso_hint)
+        lassoDuplicate = findViewById(R.id.lasso_duplicate)
+        lassoDelete = findViewById(R.id.lasso_delete)
+        lassoDuplicate.setOnClickListener { canvasView.duplicateLassoSelection() }
+        lassoDelete.setOnClickListener { canvasView.deleteLassoSelection() }
+    }
+
+    /** Dark pages follow the theme (and the menu switch); the open text box matches them. */
+    private fun applyDarkPages() {
+        val dark = ThemeSettings.darkPages(this)
+        canvasView.darkPages = dark
+        val editor = textController.editor
+        if (dark) {
+            val paint = android.graphics.Paint().apply {
+                colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(DarkInk.MATRIX))
+            }
+            editor.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+        } else {
+            editor.setLayerType(View.LAYER_TYPE_NONE, null)
+        }
+        shownPalette = null
         refreshOptionsBar()
     }
 
@@ -783,13 +858,17 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     }
 
     /** A round colour chip; [NONE] shows a crossed-out chip ("no outline" / "no fill"). */
-    private class SwatchView(context: Context, val color: Int, selected: Boolean) : View(context) {
+    private class SwatchView(context: Context, val color: Int, selected: Boolean, dark: Boolean = false) : View(context) {
         var chosen = selected
             set(value) { if (field != value) { field = value; invalidate() } }
 
         private val density = context.resources.displayMetrics.density
         private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = if (color == NONE) Color.WHITE else ColorUtils.setAlphaComponent(color, 255)
+            this.color = when {
+                color == NONE -> Color.WHITE
+                dark -> DarkInk.map(ColorUtils.setAlphaComponent(color, 255))
+                else -> ColorUtils.setAlphaComponent(color, 255)
+            }
         }
         private val slash = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
@@ -834,6 +913,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
         private const val KEY_DEFAULT_LAYOUT = "default_layout"
         private const val KEY_PAPER_COLOR = "paper_color"
+        private const val KEY_PARTIAL_ERASER = "partial_eraser"
         private const val KEY_SHAPE_HINT_SHOWN = "shape_hint_shown"
         private const val KEY_SHAPE_OUTLINE = "shape_outline"
         private const val KEY_SHAPE_OUTLINE_COLOR = "shape_outline_color"

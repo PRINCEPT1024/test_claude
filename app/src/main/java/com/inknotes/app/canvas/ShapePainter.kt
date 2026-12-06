@@ -5,6 +5,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.LineStyle
 import com.inknotes.app.model.ShapeGeometry
 import com.inknotes.app.model.ShapeItem
@@ -22,11 +23,17 @@ class ShapePainter {
     private val head = Path()
     private val rect = RectF()
 
-    fun draw(canvas: Canvas, s: ShapeItem) {
+    /** [dark]: draw with brightness-inverted colours (dark pages). */
+    fun draw(canvas: Canvas, s: ShapeItem, dark: Boolean = false) {
         canvas.save()
         if (s.rotation != 0f) canvas.rotate(s.rotation, s.x + s.width / 2f, s.y + s.height / 2f)
         canvas.translate(s.x, s.y)
-        draw(canvas, s.kind, s.width, s.height, s.style)
+        val st = s.style
+        val style = if (!dark) st else st.copy(
+            outlineColor = DarkInk.map(st.outlineColor),
+            fillColor = if (st.hasFill) DarkInk.map(st.fillColor) else ShapeStyle.NO_FILL,
+        )
+        draw(canvas, s.kind, s.width, s.height, style)
         canvas.restore()
     }
 

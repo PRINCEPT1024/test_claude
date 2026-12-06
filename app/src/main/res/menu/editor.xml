@@ -65,6 +65,17 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_theme"
+        android:title="@string/theme"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_dark_pages"
+        android:checkable="true"
+        android:title="@string/dark_pages"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_reset_view"
         android:title="@string/reset_view"
         app:showAsAction="never" />

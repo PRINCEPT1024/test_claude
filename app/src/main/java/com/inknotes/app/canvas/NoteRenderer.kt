@@ -15,6 +15,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.graphics.ColorUtils
 import com.inknotes.app.model.CropMask
+import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
@@ -83,8 +84,27 @@ class NoteRenderer {
 
     private class CachedLayout(
         val text: String, val spans: List<TextSpan>, val width: Int, val size: Float, val color: Int,
-        val layout: StaticLayout,
+        val dark: Boolean, val layout: StaticLayout,
     )
+
+    /**
+     * Show pages dark: paper, pen ink, text and shapes get brightness-inverted colours
+     * ([DarkInk]). Pictures, highlighter and ink written on pictures keep their colours.
+     * Display only: the note itself is unchanged.
+     */
+    var darkPages = false
+
+    /** Strokes drawn elsewhere for now (ink being moved with the lasso). */
+    var hiddenStrokeIds: Set<String> = emptySet()
+
+    /** Colour to draw free ink with. */
+    fun inkColor(tool: StrokeTool, color: Int): Int =
+        if (darkPages && tool == StrokeTool.PEN) DarkInk.map(color) else color
+
+    private fun displayPaper(doc: NoteDocument): Int =
+        if (darkPages) DarkInk.paper(doc.paperColor) else doc.paperColor
+
+    private val displayDesk: Int get() = if (darkPages) DarkInk.DESK else deskColor
 
     /** Text box currently open in the on-canvas editor; it is drawn by the editor instead. */
     var hiddenTextId: String? = null
@@ -153,11 +173,11 @@ class NoteRenderer {
     ) {
         val layout = doc.layout
         if (!layout.isPaged) {
-            drawPaper(canvas, doc.background, visible, doc.paperColor)
+            drawPaper(canvas, doc.background, visible, displayPaper(doc))
             drawContent(canvas, doc, bitmaps)
             return
         }
-        canvas.drawColor(deskColor)
+        canvas.drawColor(displayDesk)
         forEachVisiblePage(layout, pageCount, visible) { index, page ->
             tmpRect.set(page)
             tmpRect.offset(0f, 3f)
@@ -165,7 +185,7 @@ class NoteRenderer {
             canvas.save()
             canvas.clipRect(page)
             tmpRect.setIntersect(page, visible)
-            drawPaper(canvas, doc.background, tmpRect, doc.paperColor)
+            drawPaper(canvas, doc.background, tmpRect, displayPaper(doc))
             drawContent(canvas, doc, bitmaps)
             canvas.restore()
             if (showPageNumbers) {
@@ -177,9 +197,9 @@ class NoteRenderer {
     /** Pinned pictures (with their ink), pinned text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (sh in doc.shapes) if (sh.pinned) shapePainter.draw(canvas, sh)
+        for (sh in doc.shapes) if (sh.pinned) shapePainter.draw(canvas, sh, darkPages)
         for (t in doc.texts) if (t.pinned && t.id != hiddenTextId) drawText(canvas, t)
-        for (s in doc.strokes) if (s.anchorId == null) drawStroke(canvas, s)
+        for (s in doc.strokes) if (s.anchorId == null && s.id !in hiddenStrokeIds) drawStroke(canvas, s)
     }
 
     /** Calls [block] with each sheet that intersects [visible]. The RectF is reused. */
@@ -204,7 +224,7 @@ class NoteRenderer {
     /** Unpinned pictures, shapes and text boxes, which float above the page (text on top). */
     fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
         for (img in doc.images) if (!img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (sh in doc.shapes) if (!sh.pinned) shapePainter.draw(canvas, sh)
+        for (sh in doc.shapes) if (!sh.pinned) shapePainter.draw(canvas, sh, darkPages)
         for (t in doc.texts) if (!t.pinned && t.id != hiddenTextId) drawText(canvas, t)
     }
 
@@ -245,7 +265,7 @@ class NoteRenderer {
         // (possibly stretched) box; the pen width follows the picture's overall scale.
         var clipped = false
         for (s in doc.strokes) {
-            if (s.anchorId != img.id) continue
+            if (s.anchorId != img.id || s.id in hiddenStrokeIds) continue
             if (!clipped) {
                 if (mask == null) canvas.clipRect(tmpRect) else canvas.clipPath(maskPath)
                 clipped = true
@@ -298,7 +318,7 @@ class NoteRenderer {
         val path = if (s.pointCount >= 2 && (s.tool == StrokeTool.HIGHLIGHTER || s.uniformPressure)) {
             (s.renderCache as? Path) ?: buildSmoothPath(s.points, s.pointCount).also { s.renderCache = it }
         } else null
-        drawInk(canvas, s.tool, s.color, s.width, s.points, s.pointCount, path)
+        drawInk(canvas, s.tool, inkColor(s.tool, s.color), s.width, s.points, s.pointCount, path)
     }
 
     /**
@@ -363,13 +383,15 @@ class NoteRenderer {
     fun textLayout(t: TextItem): StaticLayout {
         val w = max(1, t.width.toInt())
         layoutCache[t.id]?.let {
-            if (it.text == t.text && it.spans == t.spans && it.width == w && it.size == t.size && it.color == t.color) {
+            if (it.text == t.text && it.spans == t.spans && it.width == w && it.size == t.size &&
+                it.color == t.color && it.dark == darkPages
+            ) {
                 return it.layout
             }
         }
         textPaint.textSize = t.size
-        textPaint.color = t.color
-        val content = RichText.toSpannable(t.text, t.spans)
+        textPaint.color = if (darkPages) DarkInk.map(t.color) else t.color
+        val content = RichText.toSpannable(t.text, t.spans, if (darkPages) DarkInk::map else null)
         // Settings mirror the on-canvas EditText so text wraps identically in both.
         val builder = StaticLayout.Builder.obtain(content, 0, content.length, TextPaint(textPaint), w)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
@@ -378,7 +400,7 @@ class NoteRenderer {
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
         val layout = builder.build()
-        layoutCache[t.id] = CachedLayout(t.text, t.spans, w, t.size, t.color, layout)
+        layoutCache[t.id] = CachedLayout(t.text, t.spans, w, t.size, t.color, darkPages, layout)
         return layout
     }
 
@@ -436,13 +458,13 @@ class NoteRenderer {
         if (doc.layout.isPaged) {
             // Preview the first sheet.
             val layout = doc.layout
-            canvas.drawColor(deskColor)
+            canvas.drawColor(displayDesk)
             val page = RectF(0f, 0f, layout.width, layout.height)
             val s = min(outW / layout.width, outH / layout.height) * 0.94f
             canvas.translate((outW - layout.width * s) / 2f, (outH - layout.height * s) / 2f)
             canvas.scale(s, s)
             canvas.clipRect(page)
-            drawPaper(canvas, doc.background, page, doc.paperColor)
+            drawPaper(canvas, doc.background, page, displayPaper(doc))
             drawContent(canvas, doc, bitmaps)
             drawFloatingLayer(canvas, doc, bitmaps)
             return bmp

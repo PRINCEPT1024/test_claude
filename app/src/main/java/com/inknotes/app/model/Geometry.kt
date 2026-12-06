@@ -175,18 +175,23 @@ object Geometry {
             val img = images[i]
             if (!img.pinned || img.width <= 0f || img.height <= 0f) continue
             if (!isOnImage(stroke.points, img)) continue
-            val out = stroke.points.copyOf()
-            val p = FloatArray(2)
-            var j = 0
-            while (j + 1 < out.size) {
-                toLocal(out[j], out[j + 1], img.x, img.y, img.width, img.height, img.rotation, p)
-                out[j] = p[0] / img.width
-                out[j + 1] = p[1] / img.height
-                j += 3
-            }
-            return stroke.withAnchor(img.id, out, stroke.width / sqrt(img.width * img.height))
+            return anchorTo(stroke, img)
         }
         return stroke
+    }
+
+    /** A page-space stroke expressed in [img]'s unit square, attached to it. */
+    fun anchorTo(stroke: Stroke, img: ImageItem): Stroke {
+        val out = stroke.points.copyOf()
+        val p = FloatArray(2)
+        var j = 0
+        while (j + 1 < out.size) {
+            toLocal(out[j], out[j + 1], img.x, img.y, img.width, img.height, img.rotation, p)
+            out[j] = p[0] / img.width
+            out[j + 1] = p[1] / img.height
+            j += 3
+        }
+        return stroke.withAnchor(img.id, out, stroke.width / sqrt(img.width * img.height))
     }
 
     /** Page-space copy of an anchored stroke (for hit-testing). */

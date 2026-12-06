@@ -79,6 +79,13 @@
                     app:icon="@drawable/ic_eraser" />
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_lasso"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_lasso"
+                    android:tooltipText="@string/tool_lasso"
+                    app:icon="@drawable/ic_lasso" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/tool_text"
                     style="@style/ToolButton"
                     android:contentDescription="@string/tool_text"
@@ -129,6 +136,64 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal" />
         </HorizontalScrollView>
+
+        <!-- Eraser: rub out just what's under it, or whole strokes. -->
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/eraser_mode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:visibility="gone"
+            app:checkedButton="@id/eraser_partial"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/eraser_partial"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eraser_partial"
+                android:textAllCaps="false" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/eraser_whole"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eraser_whole"
+                android:textAllCaps="false" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <!-- Lasso: hint, or actions for the lassoed ink (the swatches recolour it). -->
+        <TextView
+            android:id="@+id/lasso_hint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="@string/lasso_hint"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/lasso_duplicate"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/duplicate"
+            android:textAllCaps="false"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/lasso_delete"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/delete"
+            android:textAllCaps="false"
+            android:visibility="gone" />
 
         <com.google.android.material.slider.Slider
             android:id="@+id/size_slider"
