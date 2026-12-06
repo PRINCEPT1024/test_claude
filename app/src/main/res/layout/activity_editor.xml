@@ -13,6 +13,22 @@
         android:layout_height="?attr/actionBarSize"
         app:navigationIcon="@drawable/ic_arrow_back" />
 
+    <!-- When the note was created and last changed -->
+    <TextView
+        android:id="@+id/note_info"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:drawablePadding="6dp"
+        android:gravity="center_vertical"
+        android:maxLines="2"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="6dp"
+        android:textAppearance="?attr/textAppearanceBodySmall"
+        android:textColor="?android:attr/textColorSecondary"
+        app:drawableStartCompat="@drawable/ic_schedule"
+        app:drawableTint="?android:attr/textColorSecondary" />
+
     <!-- Tool row -->
     <HorizontalScrollView
         android:layout_width="match_parent"

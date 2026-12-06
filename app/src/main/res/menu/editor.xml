@@ -60,6 +60,11 @@
     </item>
 
     <item
+        android:id="@+id/action_page_color"
+        android:title="@string/page_color"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_reset_view"
         android:title="@string/reset_view"
         app:showAsAction="never" />

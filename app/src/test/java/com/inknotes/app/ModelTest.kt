@@ -9,6 +9,7 @@ import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.LineStyle
 import com.inknotes.app.model.ShapeGeometry
 import com.inknotes.app.model.ShapeItem
@@ -400,5 +401,29 @@ class ModelTest {
         val inCorner = stroke(2f, 2f, 8f, 8f) // on the picture's box but cut away
         assertEquals("img", Geometry.anchorIfOnPinnedImage(inCircle, listOf(img)).anchorId)
         assertNull(Geometry.anchorIfOnPinnedImage(inCorner, listOf(img)).anchorId)
+    }
+
+    // ------------------------------------------------------------------ page colour & dates
+
+    @Test
+    fun paperColourRoundTripsAndOldNotesGetTheDefault() {
+        val doc = NoteDocument.create(id = "n", paperColor = PaperColors.ALL[7])
+        doc.updatedAt = doc.createdAt + 90_000
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc))
+        assertEquals(PaperColors.ALL[7], back.paperColor)
+        assertEquals(doc.createdAt, back.createdAt)
+        assertEquals(doc.updatedAt, back.updatedAt)
+        assertEquals(PaperColors.ALL[7], doc.snapshotCopy().paperColor)
+
+        val old = NoteSerializer.toJson(doc).replace(Regex("\"paperColor\":-?\\d+,?"), "")
+        assertEquals(PaperColors.DEFAULT, NoteSerializer.fromJson(old).paperColor)
+    }
+
+    @Test
+    fun paperColoursAreOpaque() {
+        assertEquals(0xFF123456.toInt(), PaperColors.sanitize(0x00123456))
+        assertTrue(PaperColors.ALL.all { (it ushr 24) == 0xFF })
+        assertTrue(PaperColors.DEFAULT in PaperColors.ALL)
+        assertEquals(0xFF112233.toInt(), NoteDocument.create(paperColor = 0x40112233).paperColor)
     }
 }

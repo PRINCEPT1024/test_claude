@@ -28,6 +28,24 @@
     <string name="bg_grid">Grid</string>
     <string name="bg_dots">Dots</string>
     <string name="reset_view">Reset zoom</string>
+    <string name="page_color">Page colour</string>
+    <string name="note_created">Created</string>
+    <string name="note_modified">Modified</string>
+    <string name="note_dates">%1$s %2$s  ·  %3$s %4$s</string>
+    <string-array name="paper_color_names">
+        <item>White</item>
+        <item>Cream</item>
+        <item>Ivory</item>
+        <item>Lemon</item>
+        <item>Peach</item>
+        <item>Blush</item>
+        <item>Lavender</item>
+        <item>Sky</item>
+        <item>Aqua</item>
+        <item>Mint</item>
+        <item>Sepia</item>
+        <item>Grey</item>
+    </string-array>
 
     <string name="text_hint">Type here…</string>
 

@@ -13,12 +13,14 @@ import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import androidx.core.graphics.ColorUtils
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
@@ -49,8 +51,8 @@ fun interface BitmapProvider {
  */
 class NoteRenderer {
 
-    val paperColor = Color.rgb(0xFD, 0xFC, 0xF8)
-    private val lineColor = Color.rgb(0xC9, 0xD6, 0xE8)
+    /** Paper shown before a note has loaded. */
+    val paperColor = PaperColors.DEFAULT
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -65,7 +67,8 @@ class NoteRenderer {
     private val shaderMatrix = Matrix()
     private val bitmapRect = RectF()
     private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.LTGRAY }
-    private val linePaint = Paint().apply { color = lineColor; strokeWidth = 0f }
+    private val linePaint = Paint().apply { strokeWidth = 0f }
+    private var linePaper = 0
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val tmpRect = RectF()
     private val shapePainter = ShapePainter()
@@ -92,8 +95,13 @@ class NoteRenderer {
 
     // ---------------------------------------------------------------- paper
 
-    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF) {
-        canvas.drawColor(paperColor)
+    /** Fill with the note's paper colour and draw its ruling/grid/dots. */
+    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF, color: Int) {
+        canvas.drawColor(color)
+        if (color != linePaper) {
+            linePaper = color
+            linePaint.color = lineColorFor(color)
+        }
         val spacing = LINE_SPACING
         when (style) {
             PageBackground.PLAIN -> Unit
@@ -145,7 +153,7 @@ class NoteRenderer {
     ) {
         val layout = doc.layout
         if (!layout.isPaged) {
-            drawPaper(canvas, doc.background, visible)
+            drawPaper(canvas, doc.background, visible, doc.paperColor)
             drawContent(canvas, doc, bitmaps)
             return
         }
@@ -157,7 +165,7 @@ class NoteRenderer {
             canvas.save()
             canvas.clipRect(page)
             tmpRect.setIntersect(page, visible)
-            drawPaper(canvas, doc.background, tmpRect)
+            drawPaper(canvas, doc.background, tmpRect, doc.paperColor)
             drawContent(canvas, doc, bitmaps)
             canvas.restore()
             if (showPageNumbers) {
@@ -434,7 +442,7 @@ class NoteRenderer {
             canvas.translate((outW - layout.width * s) / 2f, (outH - layout.height * s) / 2f)
             canvas.scale(s, s)
             canvas.clipRect(page)
-            drawPaper(canvas, doc.background, page)
+            drawPaper(canvas, doc.background, page, doc.paperColor)
             drawContent(canvas, doc, bitmaps)
             drawFloatingLayer(canvas, doc, bitmaps)
             return bmp
@@ -459,6 +467,11 @@ class NoteRenderer {
 
     companion object {
         const val LINE_SPACING = 32f
+
+        /** Soft blue-grey lines, tinted by the paper so they suit any colour. */
+        fun lineColorFor(paper: Int): Int = ColorUtils.blendARGB(paper, LINE_INK, 0.28f)
+
+        private val LINE_INK = Color.rgb(0x5C, 0x7C, 0xA8)
         const val MAX_TEXT_WIDTH = 720f
     }
 }

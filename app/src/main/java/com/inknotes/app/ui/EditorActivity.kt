@@ -5,6 +5,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.StyleSpan
 import android.util.LruCache
 import android.view.Menu
 import android.view.MenuItem
@@ -14,6 +17,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -43,6 +47,7 @@ import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.LineStyle
 import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.ShapeItem
 import com.inknotes.app.model.ShapeKind
 import com.inknotes.app.model.ShapeStyle
@@ -53,6 +58,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 
 class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
@@ -60,6 +68,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var repo: NoteRepository
     private lateinit var canvasView: NoteCanvasView
     private lateinit var toolbar: MaterialToolbar
+    private lateinit var noteInfo: TextView
     private lateinit var optionsBar: View
     private lateinit var swatchRow: LinearLayout
     private lateinit var sizeSlider: Slider
@@ -151,6 +160,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         toolbar.setNavigationOnClickListener { finish() }
 
         canvasView = findViewById(R.id.canvas)
+        noteInfo = findViewById(R.id.note_info)
         optionsBar = findViewById(R.id.options_bar)
         swatchRow = findViewById(R.id.swatches)
         sizeSlider = findViewById(R.id.size_slider)
@@ -193,7 +203,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
         lifecycleScope.launch {
             val loaded = withContext(repo.dispatcher) { noteId?.let { repo.load(it) } }
-            val d = loaded ?: NoteDocument.create(noteId ?: newId(), layout = defaultLayout()).also { dirty = true }
+            val d = loaded ?: NoteDocument.create(
+                noteId ?: newId(),
+                layout = defaultLayout(),
+                paperColor = prefs.getInt(KEY_PAPER_COLOR, PaperColors.DEFAULT),
+            ).also { dirty = true }
             doc = d
             canvasView.document = d
             updateTitle()
@@ -467,6 +481,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_rename -> showRenameDialog()
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
+            R.id.action_page_color -> showPaperColorDialog()
             R.id.bg_plain -> setBackgroundStyle(PageBackground.PLAIN)
             R.id.bg_ruled -> setBackgroundStyle(PageBackground.RULED)
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
@@ -534,6 +549,44 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private fun updateTitle() {
         val d = doc ?: return
         toolbar.title = d.title.ifBlank { getString(R.string.untitled) }
+        updateNoteInfo()
+    }
+
+    /** "Created <date, time> · Modified <date, time>", in the user's date and 12/24 h format. */
+    private fun updateNoteInfo() {
+        val d = doc ?: return
+        val created = getString(R.string.note_created)
+        val modified = getString(R.string.note_modified)
+        val text = getString(R.string.note_dates, created, formatDateTime(d.createdAt), modified, formatDateTime(d.updatedAt))
+        val styled = SpannableStringBuilder(text)
+        // Labels slightly bolder than the dates.
+        for (label in arrayOf(created, modified)) {
+            val start = text.indexOf(label).takeIf { it >= 0 } ?: continue
+            styled.setSpan(StyleSpan(android.graphics.Typeface.BOLD), start, start + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (noteInfo.text.toString() != text) noteInfo.text = styled
+    }
+
+    private val dateTimeFormat: SimpleDateFormat by lazy {
+        val skeleton = if (android.text.format.DateFormat.is24HourFormat(this)) "EEEdMMMyyyyHHmm" else "EEEdMMMyyyyhmma"
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), Locale.getDefault())
+    }
+
+    private fun formatDateTime(time: Long): String = dateTimeFormat.format(Date(time))
+
+    private fun showPaperColorDialog() {
+        val d = doc ?: return
+        PaperColorDialog.show(this, d.paperColor, d.background) { color -> setPaperColor(color) }
+    }
+
+    private fun setPaperColor(color: Int) {
+        val d = doc ?: return
+        // New notes start with the colour chosen last.
+        prefs.edit().putInt(KEY_PAPER_COLOR, color).apply()
+        if (d.paperColor == color) return
+        d.paperColor = PaperColors.sanitize(color)
+        canvasView.invalidateBase()
+        onDocumentChanged()
     }
 
     private fun showRenameDialog() {
@@ -662,6 +715,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onDocumentChanged() {
         dirty = true
+        doc?.let { it.updatedAt = System.currentTimeMillis() }
+        updateNoteInfo()
         // A selected text box or shape may have been restyled (or undone): update the bars.
         if ((textController.isActive && !textController.isEditing) || selectedShape() != null) onSelectionChanged()
         autosaveJob?.cancel()
@@ -715,7 +770,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val d = doc ?: return
         if (!dirty) return
         dirty = false
-        d.updatedAt = System.currentTimeMillis()
+        // updatedAt is the time of the last change (set in onDocumentChanged), not of the save.
         val copy = d.snapshotCopy()
         if (copy.isEmpty && copy.title.isBlank()) return
         val thumb = runCatching {
@@ -778,6 +833,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
         private const val KEY_DEFAULT_LAYOUT = "default_layout"
+        private const val KEY_PAPER_COLOR = "paper_color"
         private const val KEY_SHAPE_HINT_SHOWN = "shape_hint_shown"
         private const val KEY_SHAPE_OUTLINE = "shape_outline"
         private const val KEY_SHAPE_OUTLINE_COLOR = "shape_outline_color"

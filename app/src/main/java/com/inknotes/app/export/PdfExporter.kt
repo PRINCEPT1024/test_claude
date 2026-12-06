@@ -51,7 +51,7 @@ object PdfExporter {
             c.scale(PageLayout.PT_PER_UNIT, PageLayout.PT_PER_UNIT)
             c.translate(0f, -top)
             c.clipRect(sheet)
-            r.drawPaper(c, doc.background, sheet)
+            r.drawPaper(c, doc.background, sheet, doc.paperColor)
             r.drawContent(c, doc, bitmaps)
             r.drawFloatingLayer(c, doc, bitmaps)
             pdf.finishPage(page)
@@ -72,7 +72,7 @@ object PdfExporter {
         val c = page.canvas
         c.scale(s, s)
         c.translate(-area.left, -area.top)
-        r.drawPaper(c, doc.background, area)
+        r.drawPaper(c, doc.background, area, doc.paperColor)
         r.drawContent(c, doc, bitmaps)
         r.drawFloatingLayer(c, doc, bitmaps)
         pdf.finishPage(page)

@@ -8,6 +8,30 @@ enum class StrokeTool { PEN, HIGHLIGHTER }
 
 enum class PageBackground { PLAIN, RULED, GRID, DOTS }
 
+/** Paper colours offered for a note's pages (opaque ARGB). */
+object PaperColors {
+    /** Warm off-white: the original paper. */
+    const val DEFAULT = 0xFFFDFCF8.toInt()
+
+    val ALL = intArrayOf(
+        0xFFFFFFFF.toInt(), // white
+        DEFAULT,            // cream
+        0xFFFFF8E1.toInt(), // ivory
+        0xFFFFF9C4.toInt(), // lemon
+        0xFFFFF3E0.toInt(), // peach
+        0xFFFCE4EC.toInt(), // blush
+        0xFFF3E5F5.toInt(), // lavender
+        0xFFE3F2FD.toInt(), // sky
+        0xFFE0F7FA.toInt(), // aqua
+        0xFFE8F5E9.toInt(), // mint
+        0xFFF4ECD8.toInt(), // sepia
+        0xFFEEEEEE.toInt(), // light grey
+    )
+
+    /** Only opaque colours are used (ink and pictures are drawn on top). */
+    fun sanitize(color: Int): Int = color or 0xFF000000.toInt()
+}
+
 /**
  * How the note is laid out. [INFINITE] is an endless canvas; the others are fixed-size
  * sheets stacked vertically, like a document. Sizes are in page units, where
@@ -210,6 +234,7 @@ class NoteDocument(
     val images: MutableList<ImageItem> = mutableListOf(),
     val texts: MutableList<TextItem> = mutableListOf(),
     val shapes: MutableList<ShapeItem> = mutableListOf(),
+    var paperColor: Int = PaperColors.DEFAULT,
 ) {
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
@@ -222,6 +247,7 @@ class NoteDocument(
         images.mapTo(mutableListOf()) { it.copy() },
         texts.mapTo(mutableListOf()) { it.copy() },
         shapes.mapTo(mutableListOf()) { it.copy() },
+        paperColor,
     )
 
     val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty()
@@ -231,9 +257,10 @@ class NoteDocument(
             id: String = newId(),
             title: String = "",
             layout: PageLayout = PageLayout.INFINITE,
+            paperColor: Int = PaperColors.DEFAULT,
         ): NoteDocument {
             val now = System.currentTimeMillis()
-            return NoteDocument(id, title, now, now, layout = layout)
+            return NoteDocument(id, title, now, now, layout = layout, paperColor = PaperColors.sanitize(paperColor))
         }
     }
 }
