@@ -221,7 +221,19 @@ data class TextItem(
     /** Text boxes from older versions were part of the page, so they load pinned. */
     override var pinned: Boolean = true,
     override var rotation: Float = 0f,
+    /** How lines sit in the box: left, centred, right, or justified (stretched to both edges). */
+    var align: TextAlign = TextAlign.LEFT,
 ) : PageObject
+
+/** Paragraph alignment of a text box (the whole box shares one). */
+enum class TextAlign {
+    LEFT, CENTER, RIGHT, JUSTIFY;
+
+    companion object {
+        /** Tolerant parse for stored notes: anything unknown is left-aligned. */
+        fun parse(name: String?): TextAlign = entries.firstOrNull { it.name == name } ?: LEFT
+    }
+}
 
 class NoteDocument(
     val id: String,

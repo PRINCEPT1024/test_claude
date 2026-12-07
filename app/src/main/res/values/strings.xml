@@ -82,6 +82,12 @@
     <string name="text_font">Font</string>
     <string name="text_size">Text size</string>
     <string name="bold">Bold</string>
+    <string name="align_left">Align left</string>
+    <string name="align_center">Centre</string>
+    <string name="align_right">Align right</string>
+    <string name="align_justify">Justify</string>
+    <string name="tool_pan">Move only (no input)</string>
+    <string name="pan_hint">Move only: drag to scroll, pinch to zoom. Nothing on the page can be changed.</string>
     <string name="italic">Italic</string>
     <string name="underline">Underline</string>
     <string name="done">Done</string>

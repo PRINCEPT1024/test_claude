@@ -16,6 +16,7 @@ import android.text.TextPaint
 import androidx.core.graphics.ColorUtils
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.DarkInk
+import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
@@ -84,7 +85,7 @@ class NoteRenderer {
 
     private class CachedLayout(
         val text: String, val spans: List<TextSpan>, val width: Int, val size: Float, val color: Int,
-        val dark: Boolean, val layout: StaticLayout,
+        val dark: Boolean, val align: TextAlign, val layout: StaticLayout,
     )
 
     /**
@@ -384,7 +385,7 @@ class NoteRenderer {
         val w = max(1, t.width.toInt())
         layoutCache[t.id]?.let {
             if (it.text == t.text && it.spans == t.spans && it.width == w && it.size == t.size &&
-                it.color == t.color && it.dark == darkPages
+                it.color == t.color && it.dark == darkPages && it.align == t.align
             ) {
                 return it.layout
             }
@@ -394,13 +395,16 @@ class NoteRenderer {
         val content = RichText.toSpannable(t.text, t.spans, if (darkPages) DarkInk::map else null)
         // Settings mirror the on-canvas EditText so text wraps identically in both.
         val builder = StaticLayout.Builder.obtain(content, 0, content.length, TextPaint(textPaint), w)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(layoutAlignment(t.align))
             .setIncludePad(false)
             .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
+        // Justified: wrapped lines are stretched to both edges (the last line of each
+        // paragraph stays left-aligned, as in a book).
+        builder.setJustificationMode(justificationMode(t.align))
         val layout = builder.build()
-        layoutCache[t.id] = CachedLayout(t.text, t.spans, w, t.size, t.color, darkPages, layout)
+        layoutCache[t.id] = CachedLayout(t.text, t.spans, w, t.size, t.color, darkPages, t.align, layout)
         return layout
     }
 
@@ -488,6 +492,16 @@ class NoteRenderer {
     }
 
     companion object {
+        /** Layout alignment for a text box (the on-canvas editor uses the same). */
+        fun layoutAlignment(a: TextAlign): Layout.Alignment = when (a) {
+            TextAlign.CENTER -> Layout.Alignment.ALIGN_CENTER
+            TextAlign.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+            TextAlign.LEFT, TextAlign.JUSTIFY -> Layout.Alignment.ALIGN_NORMAL
+        }
+
+        /** Layout.JUSTIFICATION_MODE_INTER_WORD (1) or _NONE (0). */
+        fun justificationMode(a: TextAlign): Int = if (a == TextAlign.JUSTIFY) 1 else 0
+
         const val LINE_SPACING = 32f
 
         /** Soft blue-grey lines, tinted by the paper so they suit any colour. */

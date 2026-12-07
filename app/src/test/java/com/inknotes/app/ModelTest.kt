@@ -529,4 +529,23 @@ class ModelTest {
             assertTrue("paper $c -> $p", lum in 45..200)
         }
     }
+
+    @Test
+    fun textAlignmentRoundTripsAndOldNotesLoadLeftAligned() {
+        val doc = NoteDocument.create(id = "n")
+        doc.texts += com.inknotes.app.model.TextItem("a", 0f, 0f, 100f, "hi", 0, 20f, align = com.inknotes.app.model.TextAlign.JUSTIFY)
+        doc.texts += com.inknotes.app.model.TextItem("b", 0f, 50f, 100f, "yo", 0, 20f, align = com.inknotes.app.model.TextAlign.CENTER)
+        val json = NoteSerializer.toJson(doc)
+        val back = NoteSerializer.fromJson(json)
+        assertEquals(com.inknotes.app.model.TextAlign.JUSTIFY, back.texts[0].align)
+        assertEquals(com.inknotes.app.model.TextAlign.CENTER, back.texts[1].align)
+        // Notes saved before alignment existed (or with an unknown value) are left-aligned.
+        val root = org.json.JSONObject(json)
+        val texts = root.getJSONArray("texts")
+        texts.getJSONObject(0).remove("align")
+        texts.getJSONObject(1).put("align", "SIDEWAYS")
+        val old = NoteSerializer.fromJson(root.toString())
+        assertEquals(com.inknotes.app.model.TextAlign.LEFT, old.texts[0].align)
+        assertEquals(com.inknotes.app.model.TextAlign.LEFT, old.texts[1].align)
+    }
 }

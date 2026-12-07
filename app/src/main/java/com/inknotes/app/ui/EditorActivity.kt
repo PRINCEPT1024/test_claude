@@ -204,7 +204,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 Tool.PEN -> penWidth = value
                 Tool.HIGHLIGHTER -> highlighterWidth = value
                 Tool.ERASER -> eraserRadius = value
-                Tool.TEXT, Tool.SELECT, Tool.LASSO -> Unit
+                Tool.TEXT, Tool.SELECT, Tool.LASSO, Tool.PAN -> Unit
             }
             applyToolSettings()
         }
@@ -238,6 +238,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         group.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val newTool = when (checkedId) {
+                R.id.tool_pan -> Tool.PAN
                 R.id.tool_select -> Tool.SELECT
                 R.id.tool_pen -> Tool.PEN
                 R.id.tool_highlighter -> Tool.HIGHLIGHTER
@@ -251,6 +252,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             // Picking a tool leaves crop mode without cropping.
             canvasView.cancelCrop()
             canvasView.tool = newTool
+            if (newTool == Tool.PAN) Snackbar.make(canvasView, R.string.pan_hint, Snackbar.LENGTH_SHORT).show()
             refreshOptionsBar()
         }
         group.check(R.id.tool_pen)
@@ -281,7 +283,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val shape = selectedShape()
         val shapeMode = shape != null
         val textMode = !shapeMode && (tool == Tool.TEXT || textController.isActive)
-        optionsBar.isVisible = tool != Tool.SELECT || textMode || shapeMode
+        optionsBar.isVisible = (tool != Tool.SELECT && tool != Tool.PAN) || textMode || shapeMode
         val lassoMode = !textMode && !shapeMode && tool == Tool.LASSO
         val lassoSelected = lassoMode && canvasView.hasLassoSelection
         swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode || lassoSelected
@@ -380,8 +382,14 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     // ------------------------------------------------------------------ shapes
 
+    /** Inserting turns input back on (Select), so the new object can be placed. */
+    private fun leaveMoveOnlyMode() {
+        if (canvasView.tool == Tool.PAN) findViewById<MaterialButtonToggleGroup>(R.id.tool_group).check(R.id.tool_select)
+    }
+
     private fun insertShape() {
         if (doc == null) return
+        leaveMoveOnlyMode()
         textController.finish()
         canvasView.cancelCrop()
         ShapePickerDialog(this) { kind ->
@@ -472,6 +480,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun insertImage() {
         if (doc == null) return
+        leaveMoveOnlyMode()
         canvasView.cancelCrop()
         pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }

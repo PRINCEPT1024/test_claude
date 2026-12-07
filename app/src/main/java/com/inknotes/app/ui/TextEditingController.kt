@@ -11,17 +11,20 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.PopupMenu
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.inknotes.app.R
 import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.SpanKind
+import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextRanges
 import com.inknotes.app.text.RichEditText
@@ -63,6 +66,10 @@ class TextEditingController(
     private var baseSize = RichText.DEFAULT_SIZE.toFloat()
     private var baseColor = defaultStyle.color
 
+    /** Alignment of the box being edited, and of the next new box. */
+    private var boxAlign = TextAlign.LEFT
+    private var defaultAlign = TextAlign.LEFT
+
     private val styleButton: MaterialButton = formatBar.findViewById(R.id.text_style)
     private val fontButton: MaterialButton = formatBar.findViewById(R.id.text_font)
     private val sizeButton: MaterialButton = formatBar.findViewById(R.id.text_size)
@@ -70,6 +77,13 @@ class TextEditingController(
     private val italicButton: MaterialButton = formatBar.findViewById(R.id.text_italic)
     private val underlineButton: MaterialButton = formatBar.findViewById(R.id.text_underline)
     private val doneButton: MaterialButton = formatBar.findViewById(R.id.text_done)
+    private val alignGroup: MaterialButtonToggleGroup = formatBar.findViewById(R.id.text_align)
+    private val alignButtons = mapOf(
+        TextAlign.LEFT to R.id.align_left,
+        TextAlign.CENTER to R.id.align_center,
+        TextAlign.RIGHT to R.id.align_right,
+        TextAlign.JUSTIFY to R.id.align_justify,
+    )
 
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
@@ -106,6 +120,8 @@ class TextEditingController(
         fontButton.setOnClickListener { showFontMenu() }
         sizeButton.setOnClickListener { showSizeMenu() }
         doneButton.setOnClickListener { finish() }
+        // Click (not checked-change) listeners, so refreshing the bar doesn't re-apply.
+        for ((align, id) in alignButtons) formatBar.findViewById<MaterialButton>(id).setOnClickListener { setAlign(align) }
         refreshFormatBar()
     }
 
@@ -114,6 +130,36 @@ class TextEditingController(
 
     /** Is the bar acting on text right now (editing, or a text box is selected)? */
     val isActive: Boolean get() = isEditing || selectedBox() != null
+
+    /** Alignment shown in the toolbar. */
+    val currentAlign: TextAlign
+        get() = if (isEditing) boxAlign else selectedBox()?.align ?: defaultAlign
+
+    /** Align the box being edited, the selected box, or the next new box. */
+    fun setAlign(align: TextAlign) {
+        val box = selectedBox()
+        when {
+            isEditing -> {
+                boxAlign = align
+                applyEditorAlign()
+                editor.requestFocus()
+            }
+            box != null -> canvas.realignText(box, align)
+            else -> defaultAlign = align
+        }
+        refreshFormatBar()
+        onStateChanged()
+    }
+
+    /** The editor lays text out exactly like the canvas will (same alignment rules). */
+    private fun applyEditorAlign() {
+        editor.gravity = Gravity.TOP or when (boxAlign) {
+            TextAlign.CENTER -> Gravity.CENTER_HORIZONTAL
+            TextAlign.RIGHT -> Gravity.END
+            TextAlign.LEFT, TextAlign.JUSTIFY -> Gravity.START
+        }
+        editor.justificationMode = NoteRenderer.justificationMode(boxAlign)
+    }
 
     /** Current style shown in the toolbar. */
     val currentStyle: RichText.Style
@@ -202,6 +248,7 @@ class TextEditingController(
             fixedWidth = if (fits) null else existing.width
             baseSize = existing.size
             baseColor = existing.color
+            boxAlign = existing.align
         } else {
             boxRotation = 0f
             fixedWidth = null
@@ -210,7 +257,9 @@ class TextEditingController(
             boxY = pageY - defaultStyle.size * 0.6f
             baseSize = defaultStyle.size.toFloat()
             baseColor = defaultStyle.color
+            boxAlign = defaultAlign
         }
+        applyEditorAlign()
 
         // Keep the box on the sheet in page mode (and at a readable width).
         val minBox = 160f
@@ -270,12 +319,13 @@ class TextEditingController(
         // New boxes: +1 so the canvas never wraps a line the editor kept on one line.
         val width = fixedWidth ?: ((editor.layout?.width ?: editor.width).toFloat() + 1f).coerceAtLeast(1f)
         defaultStyle = editor.typingStyle
+        defaultAlign = boxAlign
 
         hideKeyboard()
         editor.clearFocus()
         editor.visibility = View.GONE
         canvas.textEditing = false
-        canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor)
+        canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor, boxAlign)
         existingId = null
         refreshFormatBar()
         onStateChanged()
@@ -338,6 +388,7 @@ class TextEditingController(
         sizeButton.text = context.getString(R.string.dropdown, st.size.toString())
         styleButton.text = context.getString(R.string.dropdown, st.heading.label)
         doneButton.visibility = if (isEditing) View.VISIBLE else View.GONE
+        alignButtons[currentAlign]?.let { if (alignGroup.checkedButtonId != it) alignGroup.check(it) }
     }
 
     private fun showHeadingMenu() {

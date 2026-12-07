@@ -52,6 +52,7 @@ object NoteSerializer {
                     .put("size", t.size.toDouble())
                     .put("pinned", t.pinned)
                     .put("rot", t.rotation.toDouble())
+                    .put("align", t.align.name)
                     .put("spans", JSONArray().apply {
                         for (sp in t.spans) {
                             put(JSONObject().put("s", sp.start).put("e", sp.end).put("k", sp.kind.name).put("v", sp.value))
@@ -141,6 +142,7 @@ object NoteSerializer {
                     spans = readSpans(o.optJSONArray("spans"), o.getString("text").length),
                     pinned = o.optBoolean("pinned", true),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
+                    align = TextAlign.parse(o.optString("align", "")),
                 )
             }
         }

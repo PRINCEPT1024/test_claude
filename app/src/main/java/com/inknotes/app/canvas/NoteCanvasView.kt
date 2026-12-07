@@ -32,6 +32,7 @@ import com.inknotes.app.model.ShapeKind
 import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
+import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextRanges
 import com.inknotes.app.model.TextSpan
@@ -41,7 +42,8 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Tool { SELECT, PEN, HIGHLIGHTER, ERASER, LASSO, TEXT }
+/** [PAN]: input is off; every touch only scrolls and zooms the page. */
+enum class Tool { PAN, SELECT, PEN, HIGHLIGHTER, ERASER, LASSO, TEXT }
 
 /**
  * Infinite (or paged), zoomable note page that accepts ink (stylus or finger), text boxes
@@ -111,6 +113,8 @@ class NoteCanvasView @JvmOverloads constructor(
         set(value) {
             if (value != field) clearLassoSelection()
             field = value
+            // Nothing stays selected (or editable) while input is off.
+            if (value == Tool.PAN && selectedId != null) selectedId = null
             invalidate()
         }
 
@@ -365,7 +369,12 @@ class NoteCanvasView @JvmOverloads constructor(
             val natural = renderer.naturalTextWidth(t.copy(spans = spans))
             width = min(natural + 1f, max(NoteRenderer.MAX_TEXT_WIDTH, t.width)).coerceAtLeast(1f)
         }
-        commitTextBox(t.id, t.x, t.y, width, t.text, spans, t.size, t.color)
+        commitTextBox(t.id, t.x, t.y, width, t.text, spans, t.size, t.color, t.align)
+    }
+
+    /** Change how a (selected, not edited) text box's lines are aligned. */
+    fun realignText(t: TextItem, align: TextAlign) {
+        commitTextBox(t.id, t.x, t.y, t.width, t.text, t.spans, t.size, t.color, align)
     }
 
     private class Snapshot(
@@ -625,11 +634,14 @@ class NoteCanvasView @JvmOverloads constructor(
     fun commitTextBox(
         existingId: String?, x: Float, y: Float, width: Float,
         text: String, spans: List<TextSpan>, baseSize: Float, baseColor: Int,
+        align: TextAlign = TextAlign.LEFT,
     ) {
         val d = document ?: return
         val existing = d.text(existingId)
         if (existing == null && text.isBlank()) return
-        if (existing != null && existing.text == text && existing.spans == spans && existing.width == width) {
+        if (existing != null && existing.text == text && existing.spans == spans && existing.width == width &&
+            existing.align == align
+        ) {
             if (!existing.pinned) { selectedId = existing.id; invalidate() }
             return
         }
@@ -645,6 +657,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 existing.text = text
                 existing.spans = spans
                 existing.width = width
+                existing.align = align
                 if (existing.rotation != 0f) {
                     val tl = Geometry.resizeKeepingAnchor(
                         existing.x, existing.y, oldW, oldH, existing.rotation,
@@ -655,7 +668,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 if (!existing.pinned) selectedId = existing.id
             }
         } else {
-            val item = TextItem(newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false)
+            val item = TextItem(newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false, align = align)
             d.texts += item
             selectedId = item.id
         }
@@ -1045,6 +1058,12 @@ class NoteCanvasView @JvmOverloads constructor(
         // (a pen landing afterwards still takes over in onPointerDown).
         if (stylusOnly && !isStylus && ev.getTouchMajor(index) > palmSizePx) {
             gesture = Gesture.NONE
+            return
+        }
+
+        // Move-only mode: no drawing, erasing, selecting or typing; just scroll and zoom.
+        if (tool == Tool.PAN) {
+            gesture = Gesture.PAN
             return
         }
 

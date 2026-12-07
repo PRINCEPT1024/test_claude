@@ -51,6 +51,13 @@
                 app:singleSelection="true">
 
                 <com.google.android.material.button.MaterialButton
+                    android:id="@+id/tool_pan"
+                    style="@style/ToolButton"
+                    android:contentDescription="@string/tool_pan"
+                    android:tooltipText="@string/tool_pan"
+                    app:icon="@drawable/ic_pan" />
+
+                <com.google.android.material.button.MaterialButton
                     android:id="@+id/tool_select"
                     style="@style/ToolButton"
                     android:contentDescription="@string/tool_select"
@@ -396,6 +403,44 @@
                 style="@style/FormatToggle"
                 android:contentDescription="@string/underline"
                 android:text="U" />
+
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/text_align"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="4dp"
+                app:checkedButton="@id/align_left"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/align_left"
+                    style="@style/FormatIconToggle"
+                    android:contentDescription="@string/align_left"
+                    android:tooltipText="@string/align_left"
+                    app:icon="@drawable/ic_align_left" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/align_center"
+                    style="@style/FormatIconToggle"
+                    android:contentDescription="@string/align_center"
+                    android:tooltipText="@string/align_center"
+                    app:icon="@drawable/ic_align_center" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/align_right"
+                    style="@style/FormatIconToggle"
+                    android:contentDescription="@string/align_right"
+                    android:tooltipText="@string/align_right"
+                    app:icon="@drawable/ic_align_right" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/align_justify"
+                    style="@style/FormatIconToggle"
+                    android:contentDescription="@string/align_justify"
+                    android:tooltipText="@string/align_justify"
+                    app:icon="@drawable/ic_align_justify" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/text_done"
