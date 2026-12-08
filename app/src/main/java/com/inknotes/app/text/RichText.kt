@@ -6,6 +6,7 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
@@ -36,7 +37,7 @@ class InkUnderlineSpan : UnderlineSpan(), InkSpan {
     override val value get() = ""
 }
 
-class InkSizeSpan(private val px: Int) : AbsoluteSizeSpan(px), InkSpan {
+class InkSizeSpan(val px: Int) : AbsoluteSizeSpan(px), InkSpan {
     override val kind get() = SpanKind.SIZE
     override val value get() = px.toString()
 }
@@ -48,6 +49,11 @@ class InkFontSpan(private val fam: String) : TypefaceSpan(fam), InkSpan {
 
 class InkColorSpan(private val argb: Int) : ForegroundColorSpan(argb), InkSpan {
     override val kind get() = SpanKind.COLOR
+    override val value get() = argb.toString()
+}
+
+class InkHighlightSpan(private val argb: Int) : BackgroundColorSpan(argb), InkSpan {
+    override val kind get() = SpanKind.HIGHLIGHT
     override val value get() = argb.toString()
 }
 
@@ -75,6 +81,13 @@ object RichText {
 
     val SIZES = intArrayOf(12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64)
     const val DEFAULT_SIZE = 18
+    const val NO_HIGHLIGHT = 0
+
+    /** Highlight colours offered for text (soft, so the text stays readable). */
+    val HIGHLIGHTS = intArrayOf(
+        Color.rgb(0xFF, 0xF1, 0x76), Color.rgb(0xC5, 0xF0, 0x9B), Color.rgb(0xB3, 0xE5, 0xFC),
+        Color.rgb(0xF8, 0xBB, 0xD0), Color.rgb(0xFF, 0xCC, 0x80), Color.rgb(0xD1, 0xC4, 0xE9),
+    )
 
     data class Style(
         val bold: Boolean = false,
@@ -83,6 +96,8 @@ object RichText {
         val size: Int = DEFAULT_SIZE,
         val font: Font = Font.SANS,
         val color: Int = Color.rgb(0x21, 0x21, 0x21),
+        /** Highlight (background) colour; [NO_HIGHLIGHT] for none. */
+        val highlight: Int = NO_HIGHLIGHT,
     ) {
         val heading: Heading
             get() = Heading.entries.firstOrNull { it != Heading.NORMAL && it.size == size && it.bold == bold }
@@ -98,6 +113,7 @@ object RichText {
         SpanKind.SIZE -> value.toIntOrNull()?.let { InkSizeSpan(it) }
         SpanKind.FONT -> InkFontSpan(value)
         SpanKind.COLOR -> value.toIntOrNull()?.let { InkColorSpan(it) }
+        SpanKind.HIGHLIGHT -> value.toIntOrNull()?.let { InkHighlightSpan(it) }
     }
 
     /**
@@ -111,7 +127,7 @@ object RichText {
             val start = s.start.coerceIn(0, text.length)
             val end = s.end.coerceIn(start, text.length)
             if (end == start) continue
-            val value = if (mapColor != null && s.kind == SpanKind.COLOR) {
+            val value = if (mapColor != null && (s.kind == SpanKind.COLOR || s.kind == SpanKind.HIGHLIGHT)) {
                 s.value.toIntOrNull()?.let { mapColor(it).toString() } ?: s.value
             } else s.value
             out.setSpan(create(s.kind, value) ?: continue, start, end, FLAGS)
@@ -165,6 +181,7 @@ object RichText {
         apply(text, start, end, SpanKind.SIZE, style.size.toString())
         apply(text, start, end, SpanKind.FONT, style.font.family)
         apply(text, start, end, SpanKind.COLOR, style.color.toString())
+        apply(text, start, end, SpanKind.HIGHLIGHT, if (style.highlight != NO_HIGHLIGHT) style.highlight.toString() else null)
     }
 
     private fun valueAt(text: Spanned, index: Int, kind: SpanKind): String? {
@@ -193,6 +210,7 @@ object RichText {
             size = valueAt(text, probe, SpanKind.SIZE)?.toIntOrNull() ?: base.size,
             font = valueAt(text, probe, SpanKind.FONT)?.let { Font.of(it) } ?: base.font,
             color = valueAt(text, probe, SpanKind.COLOR)?.toIntOrNull() ?: base.color,
+            highlight = valueAt(text, probe, SpanKind.HIGHLIGHT)?.toIntOrNull() ?: NO_HIGHLIGHT,
         )
     }
 

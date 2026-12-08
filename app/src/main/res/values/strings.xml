@@ -15,9 +15,19 @@
     <string name="tool_eraser">Eraser</string>
     <string name="tool_text">Text</string>
     <string name="tool_lasso">Lasso select</string>
+    <string name="pen_type">Pen type</string>
+    <string name="pen_ballpoint">Ballpoint</string>
+    <string name="pen_fountain">Fountain pen</string>
+    <string name="pen_pencil">Pencil</string>
     <string name="lasso_hint">Draw a loop around ink to select it</string>
     <string name="lasso_selected_hint">Drag to move · corner to resize · top handle to rotate</string>
     <string name="duplicate">Duplicate</string>
+    <string name="copy">Copy</string>
+    <string name="paste">Paste</string>
+    <string name="bring_to_front">To front</string>
+    <string name="send_to_back">To back</string>
+    <string name="copied">Copied. Use Paste here or in another note.</string>
+    <string name="paste_failed">Couldn\'t paste the picture</string>
     <string name="eraser_partial">Partial</string>
     <string name="eraser_whole">Whole stroke</string>
     <string name="theme">Theme</string>
@@ -38,6 +48,10 @@
     <string name="bg_ruled">Ruled</string>
     <string name="bg_grid">Grid</string>
     <string name="bg_dots">Dots</string>
+    <string name="bg_todo">To-do list</string>
+    <string name="bg_cornell">Cornell notes</string>
+    <string name="bg_planner">Weekly planner</string>
+    <string name="bg_music">Music staff</string>
     <string name="reset_view">Reset zoom</string>
     <string name="page_color">Page colour</string>
     <string name="note_created">Created</string>
@@ -83,6 +97,18 @@
     <string name="text_size">Text size</string>
     <string name="bold">Bold</string>
     <string name="align_left">Align left</string>
+    <string name="highlight">Highlight colour</string>
+    <string name="no_highlight">No highlight</string>
+    <string name="bullet_list">Bullet list</string>
+    <string name="checklist">Checklist</string>
+    <string-array name="highlight_names">
+        <item>Yellow</item>
+        <item>Green</item>
+        <item>Blue</item>
+        <item>Pink</item>
+        <item>Orange</item>
+        <item>Purple</item>
+    </string-array>
     <string name="align_center">Centre</string>
     <string name="align_right">Align right</string>
     <string name="align_justify">Justify</string>

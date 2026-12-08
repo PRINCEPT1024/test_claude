@@ -10,9 +10,11 @@ import android.view.ActionMode
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import androidx.appcompat.widget.AppCompatEditText
 import com.inknotes.app.model.SpanKind
+import com.inknotes.app.model.TextLists
 import com.inknotes.app.model.TextRanges
 import kotlin.math.max
 import kotlin.math.min
@@ -43,6 +45,10 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     private var inTextChange = false
     private var insertStart = -1
     private var insertEnd = -1
+    /** True while the app itself edits the text for lists (so list rules don't re-run). */
+    private var applyingList = false
+    /** Paragraph whose checkbox a touch went down on (-1: none). */
+    private var checkboxDown = -1
 
     /**
      * The last selection, kept when the system collapses it rather than the user: tapping a
@@ -77,12 +83,17 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
             }
 
             override fun afterTextChanged(s: Editable) {
-                if (!loading && insertEnd > insertStart) {
-                    RichText.applyStyle(s, insertStart, insertEnd.coerceAtMost(s.length), typingStyle)
-                }
+                val start = insertStart
+                val end = insertEnd.coerceAtMost(s.length)
+                if (!loading && end > start) RichText.applyStyle(s, start, end, typingStyle)
                 insertStart = -1
                 insertEnd = -1
                 keptStart = -1; keptEnd = -1
+                // Enter in a list starts the next item (or ends the list on an empty item).
+                if (!loading && !applyingList && end > start && start >= 0 && s[end - 1] == '\n') {
+                    TextLists.afterNewline(s, end - 1)?.let { e -> editForList(s, listOf(e)) }
+                }
+                ListDecor.decorate(s, paint)
                 inTextChange = false
                 if (!loading) onStyleStateChanged?.invoke()
             }
@@ -126,6 +137,72 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
         val t = text ?: return
         if (t.isNotEmpty()) typingStyle = RichText.styleAt(t, selStart, selEnd, baseStyle)
         onStyleStateChanged?.invoke()
+    }
+
+    private fun editForList(t: Editable, edits: List<TextLists.Edit>) {
+        applyingList = true
+        try {
+            for (e in edits) t.replace(e.at, e.at + e.remove, e.insert)
+        } finally {
+            applyingList = false
+        }
+    }
+
+    /** Bullets or checklist on the selected paragraphs (or the cursor's), or off again. */
+    fun toggleList(checklist: Boolean) {
+        val t = text ?: return
+        val r = selectedRange() ?: (selectionStart.coerceAtLeast(0) to selectionEnd.coerceAtLeast(0))
+        editForList(t, TextLists.toggle(t, r.first, r.second, checklist))
+        onStyleStateChanged?.invoke()
+    }
+
+    /** Are the selected paragraphs (or the cursor's) all bullets / all checklist items? */
+    fun isList(checklist: Boolean): Boolean {
+        val t = text ?: return false
+        val r = selectedRange() ?: (selectionStart.coerceAtLeast(0) to selectionEnd.coerceAtLeast(0))
+        return TextLists.allAre(t, r.first, r.second, checklist)
+    }
+
+    /** A tap on a checklist box ticks it (instead of moving the cursor). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                checkboxDown = checkboxAt(event.x, event.y)
+                if (checkboxDown >= 0) return true
+            }
+            MotionEvent.ACTION_MOVE -> if (checkboxDown >= 0) return true
+            MotionEvent.ACTION_UP -> if (checkboxDown >= 0) {
+                val ls = checkboxDown
+                checkboxDown = -1
+                val t = text
+                if (t != null && checkboxAt(event.x, event.y) == ls) {
+                    TextLists.toggleCheck(t, ls)?.let { editForList(t, listOf(it)) }
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> if (checkboxDown >= 0) {
+                checkboxDown = -1
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun checkboxAt(x: Float, y: Float): Int {
+        val l = layout ?: return -1
+        val t = text ?: return -1
+        val lx = x - totalPaddingLeft + scrollX
+        val ly = y - totalPaddingTop + scrollY
+        if (ly < 0 || ly > l.height) return -1
+        val ls = l.getLineStart(l.getLineForVertical(ly.toInt()))
+        if (ls != TextLists.lineStart(t, ls)) return -1
+        val k = TextLists.kindAt(t, ls) ?: return -1
+        if (!k.isChecklist) return -1
+        val x0 = l.getPrimaryHorizontal(ls)
+        val x1 = l.getPrimaryHorizontal(ls + 1)
+        val slop = textSize * 0.25f
+        return if (lx >= min(x0, x1) - slop && lx <= max(x0, x1) + slop) ls else -1
     }
 
     /** Paste plain text so it takes the current typing style. */
@@ -184,6 +261,12 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     fun setColor(color: Int) {
         applyToSelection(SpanKind.COLOR, color.toString())
         typingStyle = typingStyle.copy(color = color); onStyleStateChanged?.invoke()
+    }
+
+    /** Highlight colour behind the text; [RichText.NO_HIGHLIGHT] removes it. */
+    fun setHighlight(color: Int) {
+        applyToSelection(SpanKind.HIGHLIGHT, if (color != RichText.NO_HIGHLIGHT) color.toString() else null)
+        typingStyle = typingStyle.copy(highlight = color); onStyleStateChanged?.invoke()
     }
 
     /** Headings apply to whole paragraphs: size + bold. */

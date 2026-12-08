@@ -15,6 +15,12 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/action_paste"
+        android:icon="@drawable/ic_paste"
+        android:title="@string/paste"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_rename"
         android:title="@string/rename"
         app:showAsAction="never" />
@@ -55,6 +61,10 @@
                 <item android:id="@+id/bg_ruled" android:title="@string/bg_ruled" />
                 <item android:id="@+id/bg_grid" android:title="@string/bg_grid" />
                 <item android:id="@+id/bg_dots" android:title="@string/bg_dots" />
+                <item android:id="@+id/bg_todo" android:title="@string/bg_todo" />
+                <item android:id="@+id/bg_cornell" android:title="@string/bg_cornell" />
+                <item android:id="@+id/bg_planner" android:title="@string/bg_planner" />
+                <item android:id="@+id/bg_music" android:title="@string/bg_music" />
             </group>
         </menu>
     </item>

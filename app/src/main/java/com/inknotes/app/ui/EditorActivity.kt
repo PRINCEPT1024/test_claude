@@ -43,6 +43,8 @@ import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.DarkInk
+import com.inknotes.app.model.ImageItem
+import com.inknotes.app.canvas.ObjectClip
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
@@ -52,6 +54,7 @@ import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.ShapeItem
 import com.inknotes.app.model.ShapeKind
 import com.inknotes.app.model.ShapeStyle
+import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +84,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var cropBar: View
     private lateinit var cropModeGroup: MaterialButtonToggleGroup
     private lateinit var eraserModeGroup: MaterialButtonToggleGroup
+    private lateinit var penTypeButton: MaterialButton
+    private lateinit var objectBar: View
     private lateinit var lassoHint: TextView
     private lateinit var lassoDuplicate: MaterialButton
     private lateinit var lassoDelete: MaterialButton
@@ -179,6 +184,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         shapeLineStyleButton.setOnClickListener { showLineStyleMenu() }
         setupCropBar()
         setupEraserAndLasso()
+        setupObjectBar()
         textController = TextEditingController(
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
@@ -188,6 +194,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
         canvasView.bitmapProvider = BitmapProvider { name -> loadBitmap(name) }
         canvasView.partialEraser = prefs.getBoolean(KEY_PARTIAL_ERASER, true)
+        canvasView.penType = runCatching { StrokeTool.valueOf(prefs.getString(KEY_PEN_TYPE, null)!!) }
+            .getOrNull()?.takeIf { !it.isHighlighter } ?: StrokeTool.PEN
         eraserModeGroup.check(if (canvasView.partialEraser) R.id.eraser_partial else R.id.eraser_whole)
         applyToolSettings()
         applyDarkPages()
@@ -275,9 +283,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             optionsBar.isVisible = false
             textFormatBar.isVisible = false
             shapeBar.isVisible = false
+            objectBar.isVisible = false
             return
         }
         val tool = canvasView.tool
+        refreshObjectBar(tool)
         // A selected shape shows its style; otherwise the text bar shows for the Text tool,
         // while typing, and when a text box is selected.
         val shape = selectedShape()
@@ -286,12 +296,15 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         optionsBar.isVisible = (tool != Tool.SELECT && tool != Tool.PAN) || textMode || shapeMode
         val lassoMode = !textMode && !shapeMode && tool == Tool.LASSO
         val lassoSelected = lassoMode && canvasView.hasLassoSelection
-        swatchRow.isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode || lassoSelected
+        // The scroller (not just the row) hides, so the slider gets the whole width.
+        findViewById<View>(R.id.swatch_scroll).isVisible = tool == Tool.PEN || tool == Tool.HIGHLIGHTER || textMode || shapeMode || lassoSelected
         // Text uses the size menu in the format bar instead of the slider; the lasso has none.
         sizeSlider.isVisible = !textMode && !lassoMode
         textFormatBar.isVisible = textMode
         shapeBar.isVisible = shapeMode
         eraserModeGroup.isVisible = !textMode && !shapeMode && tool == Tool.ERASER
+        penTypeButton.isVisible = !textMode && !shapeMode && tool == Tool.PEN
+        penTypeButton.text = getString(R.string.dropdown, getString(penLabel(canvasView.penType)))
         lassoHint.isVisible = lassoMode
         lassoHint.setText(if (lassoSelected) R.string.lasso_selected_hint else R.string.lasso_hint)
         lassoDuplicate.isVisible = lassoSelected
@@ -496,6 +509,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        menu.findItem(R.id.action_paste)?.isEnabled = ObjectClip.current != null
         menu.findItem(R.id.action_dark_pages)?.let {
             // Only matters while the app is dark.
             it.isVisible = ThemeSettings.isNight(this)
@@ -508,6 +522,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 PageBackground.PLAIN -> R.id.bg_plain
                 PageBackground.GRID -> R.id.bg_grid
                 PageBackground.DOTS -> R.id.bg_dots
+                PageBackground.TODO -> R.id.bg_todo
+                PageBackground.CORNELL -> R.id.bg_cornell
+                PageBackground.PLANNER -> R.id.bg_planner
+                PageBackground.MUSIC -> R.id.bg_music
                 else -> R.id.bg_ruled
             }
         )?.isChecked = true
@@ -522,6 +540,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_page_color -> showPaperColorDialog()
+            R.id.action_paste -> paste()
             R.id.action_theme -> { textController.finish(); ThemeSettings.showDialog(this) }
             R.id.action_dark_pages -> {
                 ThemeSettings.setDarkPagesEnabled(this, !ThemeSettings.darkPagesEnabled(this))
@@ -532,6 +551,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.bg_ruled -> setBackgroundStyle(PageBackground.RULED)
             R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
             R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
+            R.id.bg_todo -> setBackgroundStyle(PageBackground.TODO)
+            R.id.bg_cornell -> setBackgroundStyle(PageBackground.CORNELL)
+            R.id.bg_planner -> setBackgroundStyle(PageBackground.PLANNER)
+            R.id.bg_music -> setBackgroundStyle(PageBackground.MUSIC)
             R.id.action_delete_note -> confirmDeleteNote()
             R.id.action_export_pdf -> { textController.finish(); canvasView.cancelCrop(); startPdfExport() }
             R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
@@ -701,9 +724,100 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         refreshOptionsBar()
     }
 
+    // ------------------------------------------------------------------ copy, paste, order
+
+    private fun setupObjectBar() {
+        objectBar = findViewById(R.id.object_bar)
+        findViewById<MaterialButton>(R.id.object_copy).setOnClickListener { copySelection() }
+        findViewById<MaterialButton>(R.id.object_paste).setOnClickListener { paste() }
+        findViewById<MaterialButton>(R.id.object_duplicate).setOnClickListener { canvasView.duplicateSelection() }
+        findViewById<MaterialButton>(R.id.object_front).setOnClickListener { canvasView.bringSelectionToFront() }
+        findViewById<MaterialButton>(R.id.object_back).setOnClickListener { canvasView.sendSelectionToBack() }
+    }
+
+    /** Shown for a selected object, and with the Select tool when there is something to paste. */
+    private fun refreshObjectBar(tool: Tool) {
+        val selected = canvasView.hasObjectSelection
+        val canPaste = ObjectClip.current != null
+        objectBar.isVisible = selected || (tool == Tool.SELECT && canPaste && !textController.isEditing)
+        for (id in intArrayOf(R.id.object_copy, R.id.object_duplicate, R.id.object_front, R.id.object_back)) {
+            findViewById<View>(id).isVisible = selected
+        }
+        findViewById<View>(R.id.object_paste).isVisible = canPaste
+    }
+
+    private fun copySelection() {
+        val clip = canvasView.copySelection() ?: return
+        val d = doc ?: return
+        val img = clip.obj as? ImageItem
+        if (img == null) {
+            onCopied(clip)
+            return
+        }
+        // Keep a private copy of the picture's file so it can be pasted anywhere, later.
+        lifecycleScope.launch {
+            val file = withContext(repo.dispatcher) { repo.stashClipImage(d.id, img.fileName) }
+            if (file == null) {
+                Snackbar.make(canvasView, R.string.paste_failed, Snackbar.LENGTH_SHORT).show()
+            } else {
+                onCopied(clip.withImageFile(file))
+            }
+        }
+    }
+
+    private fun onCopied(clip: ObjectClip) {
+        ObjectClip.current = clip
+        Snackbar.make(canvasView, R.string.copied, Snackbar.LENGTH_SHORT).show()
+        refreshOptionsBar()
+        invalidateOptionsMenu()
+    }
+
+    private fun paste() {
+        val clip = ObjectClip.current ?: return
+        val d = doc ?: return
+        textController.finish()
+        canvasView.cancelCrop()
+        leaveMoveOnlyMode()
+        if (clip.obj !is ImageItem) {
+            canvasView.paste(clip)
+            return
+        }
+        val file = clip.imageFile ?: return
+        lifecycleScope.launch {
+            val name = withContext(repo.dispatcher) { repo.importClipImage(file, d.id) }
+            if (name == null) Snackbar.make(canvasView, R.string.paste_failed, Snackbar.LENGTH_SHORT).show()
+            else canvasView.paste(clip, name)
+        }
+    }
+
     // ------------------------------------------------------------------ eraser, lasso, dark pages
 
+    private fun penLabel(t: StrokeTool) = when (t) {
+        StrokeTool.FOUNTAIN -> R.string.pen_fountain
+        StrokeTool.PENCIL -> R.string.pen_pencil
+        else -> R.string.pen_ballpoint
+    }
+
+    private fun showPenTypeMenu() {
+        val types = listOf(StrokeTool.PEN, StrokeTool.FOUNTAIN, StrokeTool.PENCIL)
+        val menu = android.widget.PopupMenu(this, penTypeButton)
+        types.forEachIndexed { i, t ->
+            menu.menu.add(0, i, i, penLabel(t)).apply { isCheckable = true; isChecked = t == canvasView.penType }
+        }
+        menu.menu.setGroupCheckable(0, true, true)
+        menu.setOnMenuItemClickListener { item ->
+            val t = types[item.itemId]
+            canvasView.penType = t
+            prefs.edit().putString(KEY_PEN_TYPE, t.name).apply()
+            refreshOptionsBar()
+            true
+        }
+        menu.show()
+    }
+
     private fun setupEraserAndLasso() {
+        penTypeButton = findViewById(R.id.pen_type)
+        penTypeButton.setOnClickListener { showPenTypeMenu() }
         eraserModeGroup = findViewById(R.id.eraser_mode)
         eraserModeGroup.addOnButtonCheckedListener { _, id, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
@@ -923,6 +1037,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_DEFAULT_LAYOUT = "default_layout"
         private const val KEY_PAPER_COLOR = "paper_color"
         private const val KEY_PARTIAL_ERASER = "partial_eraser"
+        private const val KEY_PEN_TYPE = "pen_type"
         private const val KEY_SHAPE_HINT_SHOWN = "shape_hint_shown"
         private const val KEY_SHAPE_OUTLINE = "shape_outline"
         private const val KEY_SHAPE_OUTLINE_COLOR = "shape_outline_color"

@@ -32,6 +32,7 @@ object NoteSerializer {
                 .put("h", img.height.toDouble())
                 .put("pinned", img.pinned)
                 .put("rot", img.rotation.toDouble())
+                .put("z", img.z)
             img.crop?.let { c ->
                 o.put("crop", JSONObject().put("shape", c.shape.name).put("pts", encodeFloats(c.points)))
             }
@@ -52,6 +53,7 @@ object NoteSerializer {
                     .put("size", t.size.toDouble())
                     .put("pinned", t.pinned)
                     .put("rot", t.rotation.toDouble())
+                    .put("z", t.z)
                     .put("align", t.align.name)
                     .put("spans", JSONArray().apply {
                         for (sp in t.spans) {
@@ -75,6 +77,7 @@ object NoteSerializer {
                     .put("h", sh.height.toDouble())
                     .put("pinned", sh.pinned)
                     .put("rot", sh.rotation.toDouble())
+                    .put("z", sh.z)
                     .put("outline", st.outline)
                     .put("lineColor", st.outlineColor)
                     .put("lineWidth", st.outlineWidth.toDouble())
@@ -124,6 +127,7 @@ object NoteSerializer {
                     height = o.getDouble("h").toFloat(),
                     pinned = o.optBoolean("pinned", false),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
+                    z = o.optInt("z", 0),
                     crop = readCrop(o.optJSONObject("crop")),
                 )
             }
@@ -142,6 +146,7 @@ object NoteSerializer {
                     spans = readSpans(o.optJSONArray("spans"), o.getString("text").length),
                     pinned = o.optBoolean("pinned", true),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
+                    z = o.optInt("z", 0),
                     align = TextAlign.parse(o.optString("align", "")),
                 )
             }
@@ -168,6 +173,7 @@ object NoteSerializer {
                     ),
                     pinned = o.optBoolean("pinned", false),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
+                    z = o.optInt("z", 0),
                 )
             }
         }

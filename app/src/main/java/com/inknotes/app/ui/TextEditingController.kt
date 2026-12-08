@@ -8,6 +8,8 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.util.TypedValue
@@ -25,6 +27,7 @@ import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.SpanKind
 import com.inknotes.app.model.TextAlign
+import com.inknotes.app.model.TextLists
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextRanges
 import com.inknotes.app.text.RichEditText
@@ -78,6 +81,13 @@ class TextEditingController(
     private val underlineButton: MaterialButton = formatBar.findViewById(R.id.text_underline)
     private val doneButton: MaterialButton = formatBar.findViewById(R.id.text_done)
     private val alignGroup: MaterialButtonToggleGroup = formatBar.findViewById(R.id.text_align)
+    private val highlightButton: MaterialButton = formatBar.findViewById(R.id.text_highlight)
+    private val bulletsButton: MaterialButton = formatBar.findViewById(R.id.text_bullets)
+    private val checklistButton: MaterialButton = formatBar.findViewById(R.id.text_checklist)
+    private val plainIconTint = highlightButton.iconTint
+
+    /** A list the next new box starts with (chosen before tapping the page). */
+    private var pendingList: TextLists.Kind? = null
     private val alignButtons = mapOf(
         TextAlign.LEFT to R.id.align_left,
         TextAlign.CENTER to R.id.align_center,
@@ -120,6 +130,9 @@ class TextEditingController(
         fontButton.setOnClickListener { showFontMenu() }
         sizeButton.setOnClickListener { showSizeMenu() }
         doneButton.setOnClickListener { finish() }
+        highlightButton.setOnClickListener { showHighlightMenu() }
+        bulletsButton.setOnClickListener { setList(checklist = false) }
+        checklistButton.setOnClickListener { setList(checklist = true) }
         // Click (not checked-change) listeners, so refreshing the bar doesn't re-apply.
         for ((align, id) in alignButtons) formatBar.findViewById<MaterialButton>(id).setOnClickListener { setAlign(align) }
         refreshFormatBar()
@@ -208,6 +221,55 @@ class TextEditingController(
         { t, n -> RichText.apply(t, 0, n, SpanKind.COLOR, color.toString()) },
     ) { it.copy(color = color) }
 
+    private fun setHighlight(color: Int) = format(
+        { editor.setHighlight(color) },
+        { t, n ->
+            RichText.apply(t, 0, n, SpanKind.HIGHLIGHT, if (color != RichText.NO_HIGHLIGHT) color.toString() else null)
+        },
+    ) { it.copy(highlight = color) }
+
+    /** Bullets or checklist: on the edited paragraphs, a whole selected box, or the next new box. */
+    private fun setList(checklist: Boolean) {
+        val box = selectedBox()
+        when {
+            isEditing -> { editor.toggleList(checklist); editor.requestFocus() }
+            box != null -> {
+                val text = boxText(box)
+                for (e in TextLists.toggle(text, 0, text.length, checklist)) text.replace(e.at, e.at + e.remove, e.insert)
+                canvas.rewriteText(box, text.toString(), RichText.fromSpanned(text))
+            }
+            else -> {
+                val want = if (checklist) TextLists.Kind.CHECKBOX else TextLists.Kind.BULLET
+                pendingList = if (pendingList == want) null else want
+            }
+        }
+        refreshFormatBar()
+        onStateChanged()
+    }
+
+    private fun isList(checklist: Boolean): Boolean {
+        if (isEditing) return editor.isList(checklist)
+        val box = selectedBox() ?: return pendingList?.isChecklist == checklist
+        return box.text.isNotEmpty() && TextLists.allAre(box.text, 0, box.text.length, checklist)
+    }
+
+    private fun showHighlightMenu() {
+        val names = context.resources.getStringArray(R.array.highlight_names)
+        val menu = PopupMenu(context, highlightButton)
+        RichText.HIGHLIGHTS.forEachIndexed { i, c ->
+            val title = SpannableString("  ${names.getOrElse(i) { "" }}  ")
+            title.setSpan(BackgroundColorSpan(c), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            title.setSpan(ForegroundColorSpan(android.graphics.Color.rgb(0x21, 0x21, 0x21)), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            menu.menu.add(0, i, i, title)
+        }
+        menu.menu.add(0, RichText.HIGHLIGHTS.size, RichText.HIGHLIGHTS.size, R.string.no_highlight)
+        menu.setOnMenuItemClickListener {
+            setHighlight(RichText.HIGHLIGHTS.getOrElse(it.itemId) { RichText.NO_HIGHLIGHT })
+            true
+        }
+        menu.show()
+    }
+
     private fun setSize(size: Int) = format(
         { editor.setSize(size) },
         { t, n -> RichText.apply(t, 0, n, SpanKind.SIZE, size.toString()) },
@@ -283,7 +345,10 @@ class TextEditingController(
             editor.minWidth = (baseSize * 2f).toInt()
         }
         editor.baseStyle = RichText.Style(size = baseSize.toInt(), color = baseColor)
-        editor.load(existing?.let { RichText.toSpannable(it.text, it.spans) } ?: "")
+        // A new box starts as a list when one was chosen first.
+        val startList = if (existing == null) pendingList else null
+        pendingList = null
+        editor.load(existing?.let { RichText.toSpannable(it.text, it.spans) } ?: startList?.prefix ?: "")
         editor.typingStyle = defaultStyle
         editor.hint = if (existing == null) context.getString(R.string.text_hint) else null
 
@@ -302,7 +367,7 @@ class TextEditingController(
                 editor.setSelection(off)
             }
         } else {
-            editor.setSelection(0)
+            editor.setSelection(editor.length())
         }
         showKeyboard()
         refreshFormatBar()
@@ -314,7 +379,10 @@ class TextEditingController(
         if (!isEditing) return
         isEditing = false
         val content = editor.text ?: SpannableString("")
-        val text = content.toString().trimEnd()
+        // A box holding nothing but an unused list marker counts as empty.
+        val text = content.toString().trimEnd().let { t ->
+            if (TextLists.Kind.entries.any { t == it.prefix.trimEnd() }) "" else t
+        }
         val spans = RichText.fromSpanned(content, text.length)
         // New boxes: +1 so the canvas never wraps a line the editor kept on one line.
         val width = fixedWidth ?: ((editor.layout?.width ?: editor.width).toFloat() + 1f).coerceAtLeast(1f)
@@ -389,6 +457,12 @@ class TextEditingController(
         styleButton.text = context.getString(R.string.dropdown, st.heading.label)
         doneButton.visibility = if (isEditing) View.VISIBLE else View.GONE
         alignButtons[currentAlign]?.let { if (alignGroup.checkedButtonId != it) alignGroup.check(it) }
+        bulletsButton.isChecked = isList(checklist = false)
+        checklistButton.isChecked = isList(checklist = true)
+        // The highlighter icon shows the current highlight colour.
+        highlightButton.iconTint = if (st.highlight != RichText.NO_HIGHLIGHT) {
+            android.content.res.ColorStateList.valueOf(darken(st.highlight))
+        } else plainIconTint
     }
 
     private fun showHeadingMenu() {
@@ -420,6 +494,9 @@ class TextEditingController(
         menu.setOnMenuItemClickListener { setSize(RichText.SIZES[it.itemId]); true }
         menu.show()
     }
+
+    /** A highlight colour deep enough to read as an icon. */
+    private fun darken(c: Int): Int = androidx.core.graphics.ColorUtils.blendARGB(c, android.graphics.Color.BLACK, 0.25f)
 
     companion object {
         private const val PAGE_SIDE_MARGIN = PageLayout.PAGE_MARGIN / 2f

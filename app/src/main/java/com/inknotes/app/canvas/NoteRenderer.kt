@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
 import android.text.Layout
+import android.text.SpannableString
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.graphics.ColorUtils
@@ -19,6 +20,9 @@ import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.PageObject
+import com.inknotes.app.model.InkStyle
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.PageLayout
@@ -26,10 +30,13 @@ import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextLists
+import com.inknotes.app.text.ListDecor
 import com.inknotes.app.model.TextSpan
 import com.inknotes.app.text.RichText
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -100,7 +107,7 @@ class NoteRenderer {
 
     /** Colour to draw free ink with. */
     fun inkColor(tool: StrokeTool, color: Int): Int =
-        if (darkPages && tool == StrokeTool.PEN) DarkInk.map(color) else color
+        if (darkPages && !tool.isHighlighter) DarkInk.map(color) else color
 
     private fun displayPaper(doc: NoteDocument): Int =
         if (darkPages) DarkInk.paper(doc.paperColor) else doc.paperColor
@@ -116,8 +123,11 @@ class NoteRenderer {
 
     // ---------------------------------------------------------------- paper
 
-    /** Fill with the note's paper colour and draw its ruling/grid/dots. */
-    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF, color: Int) {
+    /**
+     * Fill with the note's paper colour and draw its ruling/grid/dots or template. [page] is
+     * the whole sheet in page mode (templates are laid out on it); null on the infinite canvas.
+     */
+    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF, color: Int, page: RectF? = null) {
         canvas.drawColor(color)
         if (color != linePaper) {
             linePaper = color
@@ -143,6 +153,25 @@ class NoteRenderer {
                     canvas.drawLine(x, visible.top, x, visible.bottom, linePaint); x += spacing
                 }
             }
+            PageBackground.TODO, PageBackground.CORNELL, PageBackground.PLANNER, PageBackground.MUSIC -> {
+                templatePaint.color = linePaint.color
+                labelPaint.color = ColorUtils.blendARGB(linePaint.color, Color.BLACK, 0.15f)
+                if (page != null) {
+                    drawTemplate(canvas, style, page, visible)
+                } else {
+                    // Infinite canvas: the template repeats on A4-sized blocks down the page.
+                    val w = PageLayout.A4_PORTRAIT.width
+                    val h = PageLayout.A4_PORTRAIT.height
+                    if (visible.right >= 0f && visible.left <= w) {
+                        var k = floor(visible.top / h).toInt()
+                        while (k * h <= visible.bottom) {
+                            sheetRect.set(0f, k * h, w, (k + 1) * h)
+                            drawTemplate(canvas, style, sheetRect, visible)
+                            k++
+                        }
+                    }
+                }
+            }
             PageBackground.DOTS -> {
                 linePaint.style = Paint.Style.FILL
                 val r = 1.6f
@@ -160,6 +189,108 @@ class NoteRenderer {
                 }
             }
         }
+    }
+
+    private val templatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f }
+    private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13f
+        isFakeBoldText = true
+    }
+    private val sheetRect = RectF()
+    private val cellRect = RectF()
+
+    /** Lay out a template on sheet [s] (only what's inside [visible] is drawn). */
+    private fun drawTemplate(canvas: Canvas, style: PageBackground, s: RectF, visible: RectF) {
+        if (!RectF.intersects(s, visible)) return
+        canvas.save()
+        canvas.clipRect(s)
+        val m = PageLayout.PAGE_MARGIN
+        val left = s.left + m
+        val right = s.right - m
+        val top = s.top + m
+        val bottom = s.bottom - m
+        val sp = LINE_SPACING
+        fun hLine(y: Float, x0: Float = left, x1: Float = right, p: Paint = linePaint) {
+            if (y >= visible.top - 2f && y <= visible.bottom + 2f) canvas.drawLine(x0, y, x1, y, p)
+        }
+        fun ruled(from: Float, to: Float, x0: Float = left, x1: Float = right) {
+            var y = from
+            while (y <= to) { hLine(y, x0, x1); y += sp }
+        }
+        when (style) {
+            PageBackground.TODO -> {
+                // A box at the start of every line.
+                val row = sp * 1.25f
+                val box = row * 0.46f
+                var y = top + row
+                while (y <= bottom) {
+                    hLine(y)
+                    if (y >= visible.top - row && y <= visible.bottom + row) {
+                        val by = y - (row + box) / 2f
+                        canvas.drawRoundRect(left + 4f, by, left + 4f + box, by + box, 3f, 3f, templatePaint)
+                    }
+                    y += row
+                }
+                canvas.drawLine(left + box + 14f, top, left + box + 14f, bottom, linePaint)
+            }
+            PageBackground.CORNELL -> {
+                // Title band, cue column on the left, summary box at the bottom.
+                val header = top + sp * 2f
+                val summary = bottom - s.height() * 0.2f
+                val cue = s.left + s.width() * 0.3f
+                ruled(header + sp, summary - sp * 0.5f)
+                ruled(summary + sp, bottom)
+                hLine(header, s.left + m * 0.5f, s.right - m * 0.5f, templatePaint)
+                hLine(summary, s.left + m * 0.5f, s.right - m * 0.5f, templatePaint)
+                canvas.drawLine(cue, header, cue, summary, templatePaint)
+            }
+            PageBackground.PLANNER -> {
+                // A week: Monday–Thursday on the left, Friday–Sunday and a notes box on the right.
+                val head = top + sp * 2f
+                hLine(head, left, right, templatePaint)
+                val rows = 4
+                val rowH = (bottom - head - 8f) / rows
+                val colW = (right - left - 12f) / 2f
+                val days = weekdayNames()
+                for (c in 0 until 2) for (r in 0 until rows) {
+                    val x0 = left + c * (colW + 12f)
+                    val y0 = head + 8f + r * rowH
+                    cellRect.set(x0, y0, x0 + colW, y0 + rowH - 8f)
+                    if (cellRect.bottom < visible.top || cellRect.top > visible.bottom) continue
+                    canvas.drawRoundRect(cellRect, 6f, 6f, templatePaint)
+                    val label = days.getOrNull(c * rows + r)
+                    if (label != null) canvas.drawText(label, cellRect.left + 8f, cellRect.top + 18f, labelPaint)
+                    var y = cellRect.top + 26f + sp * 0.75f
+                    while (y < cellRect.bottom - 6f) { hLine(y, cellRect.left + 8f, cellRect.right - 8f); y += sp * 0.9f }
+                }
+            }
+            PageBackground.MUSIC -> {
+                // Staves of five lines, spread evenly down the sheet.
+                val gap = 9f
+                val staffH = gap * 4f
+                val count = max(1, ((bottom - top + 44f) / (staffH + 44f)).toInt())
+                val pitch = if (count > 1) (bottom - top - staffH) / (count - 1) else 0f
+                for (i in 0 until count) {
+                    val y0 = top + i * pitch
+                    if (y0 + staffH < visible.top || y0 > visible.bottom) continue
+                    for (j in 0 until 5) canvas.drawLine(left, y0 + j * gap, right, y0 + j * gap, templatePaint)
+                    canvas.drawLine(left, y0, left, y0 + staffH, templatePaint)
+                    canvas.drawLine(right, y0, right, y0 + staffH, templatePaint)
+                }
+            }
+            else -> Unit
+        }
+        canvas.restore()
+    }
+
+    /** Monday … Sunday in the device language. */
+    private fun weekdayNames(): List<String> {
+        val w = java.text.DateFormatSymbols.getInstance().weekdays
+        return listOf(
+            java.util.Calendar.MONDAY, java.util.Calendar.TUESDAY, java.util.Calendar.WEDNESDAY,
+            java.util.Calendar.THURSDAY, java.util.Calendar.FRIDAY, java.util.Calendar.SATURDAY,
+            java.util.Calendar.SUNDAY,
+        ).map { w[it] }
     }
 
     // ---------------------------------------------------------------- layers
@@ -186,7 +317,7 @@ class NoteRenderer {
             canvas.save()
             canvas.clipRect(page)
             tmpRect.setIntersect(page, visible)
-            drawPaper(canvas, doc.background, tmpRect, displayPaper(doc))
+            drawPaper(canvas, doc.background, tmpRect, displayPaper(doc), page)
             drawContent(canvas, doc, bitmaps)
             canvas.restore()
             if (showPageNumbers) {
@@ -197,9 +328,7 @@ class NoteRenderer {
 
     /** Pinned pictures (with their ink), pinned text and free ink — no paper. */
     fun drawContent(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
-        for (img in doc.images) if (img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (sh in doc.shapes) if (sh.pinned) shapePainter.draw(canvas, sh, darkPages)
-        for (t in doc.texts) if (t.pinned && t.id != hiddenTextId) drawText(canvas, t)
+        drawStack(canvas, doc, doc.stack(pinned = true), bitmaps)
         for (s in doc.strokes) if (s.anchorId == null && s.id !in hiddenStrokeIds) drawStroke(canvas, s)
     }
 
@@ -224,9 +353,16 @@ class NoteRenderer {
 
     /** Unpinned pictures, shapes and text boxes, which float above the page (text on top). */
     fun drawFloatingLayer(canvas: Canvas, doc: NoteDocument, bitmaps: BitmapProvider) {
-        for (img in doc.images) if (!img.pinned && img.id != croppingImageId) drawImageWithInk(canvas, doc, img, bitmaps)
-        for (sh in doc.shapes) if (!sh.pinned) shapePainter.draw(canvas, sh, darkPages)
-        for (t in doc.texts) if (!t.pinned && t.id != hiddenTextId) drawText(canvas, t)
+        drawStack(canvas, doc, doc.stack(pinned = false), bitmaps)
+    }
+
+    /** Pictures, shapes and text boxes, bottom to top. */
+    private fun drawStack(canvas: Canvas, doc: NoteDocument, stack: List<PageObject>, bitmaps: BitmapProvider) {
+        for (o in stack) when (o) {
+            is ImageItem -> if (o.id != croppingImageId) drawImageWithInk(canvas, doc, o, bitmaps)
+            is ShapeItem -> shapePainter.draw(canvas, o, darkPages)
+            is TextItem -> if (o.id != hiddenTextId) drawText(canvas, o)
+        }
     }
 
     fun drawImageWithInk(canvas: Canvas, doc: NoteDocument, img: ImageItem, bitmaps: BitmapProvider) =
@@ -284,21 +420,17 @@ class NoteRenderer {
         out.transform(maskMatrix)
     }
 
-    private val anchorMatrix = Matrix()
-    private val anchorPath = Path()
+    /** Outline of anchored ink in page space, kept while its picture doesn't move. */
+    private class AnchoredPath(val x: Float, val y: Float, val w: Float, val h: Float, val path: Path)
     private var mappedPoints = FloatArray(0)
 
     private fun drawAnchoredStroke(canvas: Canvas, s: Stroke, img: ImageItem) {
         val n = s.pointCount
         if (n == 0) return
-        val penScale = sqrt(img.width * img.height)
-        val width = s.width * penScale
-        if (n >= 2 && (s.tool == StrokeTool.HIGHLIGHTER || s.uniformPressure)) {
-            val local = (s.renderCache as? Path) ?: buildSmoothPath(s.points, n).also { s.renderCache = it }
-            anchorMatrix.setScale(img.width, img.height)
-            anchorMatrix.postTranslate(img.x, img.y)
-            local.transform(anchorMatrix, anchorPath)
-            drawInk(canvas, s.tool, s.color, width, s.points, n, anchorPath)
+        val width = s.width * sqrt(img.width * img.height)
+        val cached = s.renderCache as? AnchoredPath
+        val path = if (cached != null && cached.x == img.x && cached.y == img.y && cached.w == img.width && cached.h == img.height) {
+            cached.path
         } else {
             if (mappedPoints.size < s.points.size) mappedPoints = FloatArray(s.points.size)
             val src = s.points
@@ -309,73 +441,117 @@ class NoteRenderer {
                 mappedPoints[i + 2] = src[i + 2]
                 i += 3
             }
-            drawInk(canvas, s.tool, s.color, width, mappedPoints, n)
+            buildInkPath(s.tool, width, mappedPoints, n).also {
+                s.renderCache = AnchoredPath(img.x, img.y, img.width, img.height, it)
+            }
         }
+        paintInk(canvas, s.tool, s.color, width, path)
     }
 
     // ---------------------------------------------------------------- ink
 
     fun drawStroke(canvas: Canvas, s: Stroke) {
-        val path = if (s.pointCount >= 2 && (s.tool == StrokeTool.HIGHLIGHTER || s.uniformPressure)) {
-            (s.renderCache as? Path) ?: buildSmoothPath(s.points, s.pointCount).also { s.renderCache = it }
-        } else null
-        drawInk(canvas, s.tool, inkColor(s.tool, s.color), s.width, s.points, s.pointCount, path)
+        if (s.pointCount == 0) return
+        val path = (s.renderCache as? Path)
+            ?: buildInkPath(s.tool, s.width, s.points, s.pointCount).also { s.renderCache = it }
+        paintInk(canvas, s.tool, inkColor(s.tool, s.color), s.width, path)
     }
 
-    /**
-     * Draws a stroke from raw packed points. If [path] is given it is used for a constant-width
-     * stroke; otherwise pen strokes are drawn segment by segment with pressure-based width.
-     */
+    /** Draws a stroke from raw packed (x, y, pressure) points, e.g. one still being written. */
     fun drawInk(
         canvas: Canvas, tool: StrokeTool, color: Int, width: Float,
         pts: FloatArray, n: Int, path: Path? = null,
     ) {
         if (n <= 0) return
-        strokePaint.color = color
-        if (n == 1) {
-            strokePaint.style = Paint.Style.FILL
-            canvas.drawCircle(pts[0], pts[1], width * widthFactor(tool, pts[2]) / 2f, strokePaint)
-            strokePaint.style = Paint.Style.STROKE
+        paintInk(canvas, tool, color, width, path ?: buildInkPath(tool, width, pts, n))
+    }
+
+    private val inkFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private fun paintInk(canvas: Canvas, tool: StrokeTool, color: Int, width: Float, path: Path) {
+        if (tool.isHighlighter) {
+            strokePaint.color = color
+            strokePaint.strokeWidth = width
+            canvas.drawPath(path, strokePaint)
             return
         }
-        val uniform = tool == StrokeTool.HIGHLIGHTER || isUniform(pts, n)
-        if (uniform) {
-            strokePaint.strokeWidth = width * widthFactor(tool, pts[2])
-            canvas.drawPath(path ?: buildSmoothPath(pts, n), strokePaint)
+        inkFillPaint.color = color
+        if (tool == StrokeTool.PENCIL) {
+            // Graphite: grainy and a little see-through.
+            inkFillPaint.shader = pencilGrain
+            inkFillPaint.alpha = (Color.alpha(color) * 0.85f).toInt()
         } else {
-            for (i in 1 until n) {
-                val a = (i - 1) * 3
-                val b = i * 3
-                strokePaint.strokeWidth = width * widthFactor(tool, (pts[a + 2] + pts[b + 2]) * 0.5f)
-                canvas.drawLine(pts[a], pts[a + 1], pts[b], pts[b + 1], strokePaint)
-            }
+            inkFillPaint.shader = null
         }
+        canvas.drawPath(path, inkFillPaint)
     }
 
-    private fun isUniform(pts: FloatArray, n: Int): Boolean {
-        val p0 = pts[2]
-        for (i in 1 until n) if (kotlin.math.abs(pts[i * 3 + 2] - p0) > 0.02f) return false
-        return true
-    }
+    // Scratch buffers for outlines (the renderer is single-threaded).
+    private var halfBuf = FloatArray(0)
+    private var leftBuf = FloatArray(0)
+    private var rightBuf = FloatArray(0)
 
-    private fun widthFactor(tool: StrokeTool, pressure: Float): Float =
-        if (tool == StrokeTool.HIGHLIGHTER) 1f else 0.35f + 0.65f * pressure.coerceIn(0f, 1f)
-
-    /** Quadratic smoothing through segment midpoints. */
-    private fun buildSmoothPath(pts: FloatArray, n: Int): Path {
+    /**
+     * Path for a stroke. Highlighters: the smoothed centre line (drawn with a wide flat
+     * stroke). Pens: a filled outline whose width follows pressure (and, for the fountain
+     * pen, direction), so width changes flow smoothly without beads at the joints.
+     */
+    fun buildInkPath(tool: StrokeTool, width: Float, pts: FloatArray, n: Int): Path {
         val path = Path()
-        path.moveTo(pts[0], pts[1])
-        if (n == 2) {
-            path.lineTo(pts[3], pts[4]); return path
+        if (n <= 0) return path
+        if (tool.isHighlighter) {
+            path.moveTo(pts[0], pts[1])
+            if (n == 1) { path.lineTo(pts[0] + 0.01f, pts[1]); return path }
+            if (n == 2) { path.lineTo(pts[3], pts[4]); return path }
+            for (i in 1 until n - 1) {
+                val x = pts[i * 3]; val y = pts[i * 3 + 1]
+                path.quadTo(x, y, (x + pts[(i + 1) * 3]) / 2f, (y + pts[(i + 1) * 3 + 1]) / 2f)
+            }
+            path.lineTo(pts[(n - 1) * 3], pts[(n - 1) * 3 + 1])
+            return path
         }
+        if (halfBuf.size < n) {
+            halfBuf = FloatArray(n * 2); leftBuf = FloatArray(n * 4); rightBuf = FloatArray(n * 4)
+        }
+        val h = InkStyle.halfWidths(tool, width, pts, n, halfBuf)
+        if (n == 1) {
+            path.addCircle(pts[0], pts[1], max(h[0], MIN_HALF_WIDTH), Path.Direction.CCW)
+            return path
+        }
+        val l = leftBuf
+        val r = rightBuf
+        var nx = 0f
+        var ny = -1f
+        for (i in 0 until n) {
+            val a = max(0, i - 1)
+            val b = min(n - 1, i + 1)
+            val dx = pts[b * 3] - pts[a * 3]
+            val dy = pts[b * 3 + 1] - pts[a * 3 + 1]
+            val len = hypot(dx, dy)
+            if (len > 1e-4f) { nx = -dy / len; ny = dx / len }
+            val hw = max(h[i], MIN_HALF_WIDTH)
+            val x = pts[i * 3]; val y = pts[i * 3 + 1]
+            l[i * 2] = x + nx * hw; l[i * 2 + 1] = y + ny * hw
+            r[i * 2] = x - nx * hw; r[i * 2 + 1] = y - ny * hw
+        }
+        // One side forwards, the other back, each smoothed through segment midpoints.
+        path.moveTo(l[0], l[1])
         for (i in 1 until n - 1) {
-            val x = pts[i * 3]
-            val y = pts[i * 3 + 1]
-            val nx = pts[(i + 1) * 3]
-            val ny = pts[(i + 1) * 3 + 1]
-            path.quadTo(x, y, (x + nx) / 2f, (y + ny) / 2f)
+            path.quadTo(l[i * 2], l[i * 2 + 1], (l[i * 2] + l[i * 2 + 2]) / 2f, (l[i * 2 + 1] + l[i * 2 + 3]) / 2f)
         }
-        path.lineTo(pts[(n - 1) * 3], pts[(n - 1) * 3 + 1])
+        path.lineTo(l[(n - 1) * 2], l[(n - 1) * 2 + 1])
+        path.lineTo(r[(n - 1) * 2], r[(n - 1) * 2 + 1])
+        for (i in n - 2 downTo 1) {
+            path.quadTo(r[i * 2], r[i * 2 + 1], (r[i * 2] + r[i * 2 - 2]) / 2f, (r[i * 2 + 1] + r[i * 2 - 1]) / 2f)
+        }
+        path.lineTo(r[0], r[1])
+        path.close()
+        // Round ends (same winding as the outline, so they merge instead of cutting holes).
+        path.addCircle(pts[0], pts[1], max(h[0], MIN_HALF_WIDTH), Path.Direction.CCW)
+        path.addCircle(pts[(n - 1) * 3], pts[(n - 1) * 3 + 1], max(h[n - 1], MIN_HALF_WIDTH), Path.Direction.CCW)
+        path.fillType = Path.FillType.WINDING
         return path
     }
 
@@ -392,7 +568,7 @@ class NoteRenderer {
         }
         textPaint.textSize = t.size
         textPaint.color = if (darkPages) DarkInk.map(t.color) else t.color
-        val content = RichText.toSpannable(t.text, t.spans, if (darkPages) DarkInk::map else null)
+        val content = displayText(t, if (darkPages) DarkInk::map else null)
         // Settings mirror the on-canvas EditText so text wraps identically in both.
         val builder = StaticLayout.Builder.obtain(content, 0, content.length, TextPaint(textPaint), w)
             .setAlignment(layoutAlignment(t.align))
@@ -412,7 +588,36 @@ class NoteRenderer {
     fun naturalTextWidth(t: TextItem): Float {
         textPaint.textSize = t.size
         textPaint.color = t.color
-        return Layout.getDesiredWidth(RichText.toSpannable(t.text, t.spans), TextPaint(textPaint))
+        return Layout.getDesiredWidth(displayText(t, null), TextPaint(textPaint))
+    }
+
+    /** Styled text as shown: formatting, plus drawn checkboxes and list indents. */
+    private fun displayText(t: TextItem, mapColor: ((Int) -> Int)?): CharSequence {
+        val content = RichText.toSpannable(t.text, t.spans, mapColor)
+        if (!TextLists.hasAny(t.text)) return content
+        val sp = SpannableString(content)
+        textPaint.textSize = t.size
+        ListDecor.decorate(sp, textPaint)
+        return sp
+    }
+
+    /**
+     * If the page point (px, py) is on the checkbox of a list item in [t], the start of that
+     * item's paragraph; otherwise -1.
+     */
+    fun checkboxAt(t: TextItem, localX: Float, localY: Float, slop: Float): Int {
+        if (!TextLists.hasAny(t.text)) return -1
+        val layout = textLayout(t)
+        if (localY < -slop || localY > layout.height + slop) return -1
+        val line = layout.getLineForVertical(localY.toInt())
+        val ls = layout.getLineStart(line)
+        // Only the first line of a paragraph carries its checkbox.
+        if (ls != TextLists.lineStart(t.text, ls)) return -1
+        val kind = TextLists.kindAt(t.text, ls) ?: return -1
+        if (!kind.isChecklist) return -1
+        val x0 = layout.getPrimaryHorizontal(ls)
+        val x1 = layout.getPrimaryHorizontal(ls + 1)
+        return if (localX >= minOf(x0, x1) - slop && localX <= maxOf(x0, x1) + slop) ls else -1
     }
 
     /** Height of a text box (its laid-out text, at least one line). */
@@ -468,7 +673,7 @@ class NoteRenderer {
             canvas.translate((outW - layout.width * s) / 2f, (outH - layout.height * s) / 2f)
             canvas.scale(s, s)
             canvas.clipRect(page)
-            drawPaper(canvas, doc.background, page, displayPaper(doc))
+            drawPaper(canvas, doc.background, page, displayPaper(doc), page)
             drawContent(canvas, doc, bitmaps)
             drawFloatingLayer(canvas, doc, bitmaps)
             return bmp
@@ -492,6 +697,25 @@ class NoteRenderer {
     }
 
     companion object {
+        /** Thinnest half-width of a pen line, so fine strokes never vanish. */
+        private const val MIN_HALF_WIDTH = 0.3f
+
+        /** Paper-grain texture for pencil strokes. */
+        private val pencilGrain: BitmapShader by lazy {
+            val size = 64
+            val rnd = java.util.Random(7)
+            val px = ByteArray(size * size) {
+                // Mostly solid graphite with scattered lighter flecks where the paper shows.
+                val v = if (rnd.nextFloat() < 0.18f) 40 + rnd.nextInt(90) else 165 + rnd.nextInt(91)
+                v.toByte()
+            }
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+            bmp.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(px))
+            BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                setLocalMatrix(Matrix().apply { setScale(0.45f, 0.45f) })
+            }
+        }
+
         /** Layout alignment for a text box (the on-canvas editor uses the same). */
         fun layoutAlignment(a: TextAlign): Layout.Alignment = when (a) {
             TextAlign.CENTER -> Layout.Alignment.ALIGN_CENTER

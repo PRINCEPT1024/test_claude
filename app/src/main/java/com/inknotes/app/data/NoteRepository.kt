@@ -33,6 +33,8 @@ import kotlin.math.max
 class NoteRepository private constructor(context: Context) {
 
     private val root = File(context.filesDir, "notes").apply { mkdirs() }
+    /** Copied pictures are kept here, so they can be pasted even after the original is gone. */
+    private val clipDir = File(context.filesDir, "clipboard")
     private val resolver = context.contentResolver
 
     val dispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "note-io") }.asCoroutineDispatcher()
@@ -145,6 +147,23 @@ class NoteRepository private constructor(context: Context) {
             else bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
         }
         ImportedImage(fileName, bitmap)
+    }.getOrNull()
+
+    /** Keep a copy of a copied picture's file for pasting later (replaces the previous one). */
+    fun stashClipImage(noteId: String, fileName: String): File? = runCatching {
+        val src = imageFile(noteId, fileName)
+        if (!src.exists()) return null
+        clipDir.mkdirs()
+        clipDir.listFiles()?.forEach { it.delete() }
+        src.copyTo(File(clipDir, fileName), overwrite = true)
+    }.getOrNull()
+
+    /** Copy a stashed picture into a note's folder; returns its new file name. */
+    fun importClipImage(file: File, noteId: String): String? = runCatching {
+        if (!file.exists()) return null
+        val name = "${newId()}.${file.extension.ifEmpty { "jpg" }}"
+        file.copyTo(File(imagesDir(noteId).apply { mkdirs() }, name))
+        name
     }.getOrNull()
 
     /** Decode a stored picture, downsampling if needed so it never exceeds [maxDim]. */

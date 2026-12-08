@@ -4,9 +4,26 @@ import java.util.UUID
 
 fun newId(): String = UUID.randomUUID().toString()
 
-enum class StrokeTool { PEN, HIGHLIGHTER }
+/**
+ * What a stroke was drawn with. [PEN] is the ballpoint (the name is kept so older notes load
+ * unchanged); [FOUNTAIN] has a slanted nib whose width follows the stroke direction;
+ * [PENCIL] is grainy and slightly see-through.
+ */
+enum class StrokeTool {
+    PEN, HIGHLIGHTER, FOUNTAIN, PENCIL;
 
-enum class PageBackground { PLAIN, RULED, GRID, DOTS }
+    val isHighlighter: Boolean get() = this == HIGHLIGHTER
+}
+
+/**
+ * Page backgrounds: plain patterns, and templates laid out on each sheet ([isTemplate]).
+ * On the infinite canvas a template repeats on A4-sized blocks.
+ */
+enum class PageBackground {
+    PLAIN, RULED, GRID, DOTS, TODO, CORNELL, PLANNER, MUSIC;
+
+    val isTemplate: Boolean get() = ordinal >= TODO.ordinal
+}
 
 /** Paper colours offered for a note's pages (opaque ARGB). */
 object PaperColors {
@@ -122,6 +139,8 @@ interface PageObject {
     var y: Float
     var rotation: Float
     var pinned: Boolean
+    /** Stacking order among pictures, shapes and text boxes of the same layer: higher is on top. */
+    var z: Int
 }
 
 /** A page object with a free width and height (pictures and shapes). */
@@ -146,6 +165,7 @@ data class ImageItem(
     override var pinned: Boolean = false,
     override var rotation: Float = 0f,
     var crop: CropMask? = null,
+    override var z: Int = 0,
 ) : BoxObject
 
 /** Basic shapes. Each one fills its box; lines run across the middle of the box. */
@@ -194,10 +214,12 @@ data class ShapeItem(
     var style: ShapeStyle = ShapeStyle(),
     override var pinned: Boolean = false,
     override var rotation: Float = 0f,
+    override var z: Int = 0,
 ) : BoxObject
 
 /** Character formatting kinds for rich text. */
-enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR }
+/** Character formatting kinds. HIGHLIGHT is a background colour behind the text. */
+enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR, HIGHLIGHT }
 
 /**
  * One formatting run over text[start, end). [value] holds the size (page units), the font
@@ -223,6 +245,7 @@ data class TextItem(
     override var rotation: Float = 0f,
     /** How lines sit in the box: left, centred, right, or justified (stretched to both edges). */
     var align: TextAlign = TextAlign.LEFT,
+    override var z: Int = 0,
 ) : PageObject
 
 /** Paragraph alignment of a text box (the whole box shares one). */
@@ -251,6 +274,40 @@ class NoteDocument(
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
     fun shape(id: String?): ShapeItem? = if (id == null) null else shapes.firstOrNull { it.id == id }
+
+    /**
+     * Pictures, shapes and text boxes of one layer (pinned to the page, or floating), bottom
+     * first. Equal [PageObject.z] keeps the older fixed order: pictures, then shapes, then
+     * text, each in list order.
+     */
+    fun stack(pinned: Boolean): List<PageObject> {
+        val out = ArrayList<PageObject>()
+        images.filterTo(out) { it.pinned == pinned }
+        shapes.filterTo(out) { it.pinned == pinned }
+        texts.filterTo(out) { it.pinned == pinned }
+        out.sortBy { it.z } // stable
+        return out
+    }
+
+    /** A z above every object (for something new or brought to the front). */
+    fun topZ(): Int = (images.maxOfOrNull { it.z } ?: 0).coerceAtLeast(shapes.maxOfOrNull { it.z } ?: 0)
+        .coerceAtLeast(texts.maxOfOrNull { it.z } ?: 0) + 1
+
+    /** Put [o] above everything else in its layer. False when it already was. */
+    fun bringToFront(o: PageObject): Boolean {
+        val s = stack(o.pinned)
+        if (s.lastOrNull() === o && s.count { it.z == o.z } == 1) return false
+        o.z = topZ()
+        return true
+    }
+
+    /** Put [o] below everything else in its layer. False when it already was. */
+    fun sendToBack(o: PageObject): Boolean {
+        val s = stack(o.pinned)
+        if (s.firstOrNull() === o && s.count { it.z == o.z } == 1) return false
+        o.z = (s.minOfOrNull { it.z } ?: 0) - 1
+        return true
+    }
 
     /** A copy that is safe to hand to a background thread (strokes are immutable). */
     fun snapshotCopy() = NoteDocument(

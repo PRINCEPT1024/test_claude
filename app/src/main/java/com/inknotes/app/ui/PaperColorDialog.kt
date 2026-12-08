@@ -86,6 +86,9 @@ object PaperColorDialog {
             style = Paint.Style.STROKE; strokeWidth = 1f * d
             this.color = if (dark) Color.argb(90, 255, 255, 255) else Color.argb(70, 0, 0, 0)
         }
+        private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1f * d; this.color = NoteRenderer.lineColorFor(shown)
+        }
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeWidth = 1f * d; this.color = NoteRenderer.lineColorFor(shown)
         }
@@ -115,6 +118,27 @@ object PaperColorDialog {
                 }
                 PageBackground.DOTS -> for (i in 1..3) for (j in 1..3) {
                     canvas.drawCircle(r.left + i * step, r.top + j * step, 1.5f * d, line)
+                }
+                PageBackground.TODO -> for (i in 1..3) {
+                    val y = r.top + i * step
+                    canvas.drawLine(r.left, y, r.right, y, line)
+                    val b = step * 0.45f
+                    canvas.drawRect(r.left + 4f * d, y - step / 2f - b / 2f, r.left + 4f * d + b, y - step / 2f + b / 2f, outline)
+                }
+                PageBackground.CORNELL -> {
+                    val head = r.top + step * 0.7f
+                    val foot = r.bottom - step
+                    canvas.drawLine(r.left, head, r.right, head, line)
+                    canvas.drawLine(r.left, foot, r.right, foot, line)
+                    canvas.drawLine(r.left + r.width() * 0.3f, head, r.left + r.width() * 0.3f, foot, line)
+                }
+                PageBackground.PLANNER -> {
+                    canvas.drawLine(r.centerX(), r.top + step * 0.6f, r.centerX(), r.bottom, line)
+                    for (i in 1..3) canvas.drawLine(r.left, r.top + i * step * 0.95f, r.right, r.top + i * step * 0.95f, line)
+                }
+                PageBackground.MUSIC -> for (k in 0..1) for (j in 0 until 5) {
+                    val y = r.top + step * 0.6f + k * step * 1.7f + j * step * 0.22f
+                    canvas.drawLine(r.left + 3f * d, y, r.right - 3f * d, y, line)
                 }
             }
             canvas.restore()

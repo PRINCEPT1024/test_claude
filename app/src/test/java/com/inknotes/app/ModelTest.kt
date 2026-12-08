@@ -23,6 +23,8 @@ import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextRanges
+import com.inknotes.app.model.TextLists
+import com.inknotes.app.model.InkStyle
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -547,5 +549,122 @@ class ModelTest {
         val old = NoteSerializer.fromJson(root.toString())
         assertEquals(com.inknotes.app.model.TextAlign.LEFT, old.texts[0].align)
         assertEquals(com.inknotes.app.model.TextAlign.LEFT, old.texts[1].align)
+    }
+
+    // ---------------------------------------------------------------- pens & smoothing
+
+    @Test
+    fun smoothingKeepsEndsAndRemovesJitter() {
+        // A horizontal line with zig-zag noise.
+        val n = 21
+        val pts = FloatArray(n * 3) { 0f }
+        for (i in 0 until n) { pts[i * 3] = i * 5f; pts[i * 3 + 1] = if (i % 2 == 0) 2f else -2f; pts[i * 3 + 2] = 0.5f }
+        val out = InkStyle.smooth(pts)
+        assertEquals(pts[0], out[0], 0f); assertEquals(pts[1], out[1], 0f)
+        assertEquals(pts[(n - 1) * 3], out[(n - 1) * 3], 0f); assertEquals(pts[(n - 1) * 3 + 1], out[(n - 1) * 3 + 1], 0f)
+        for (i in 2 until n - 2) assertTrue("jitter at $i", kotlin.math.abs(out[i * 3 + 1]) < 0.6f)
+        // Short strokes are left alone.
+        assertArrayEquals(floatArrayOf(1f, 2f, 0.5f, 3f, 4f, 0.5f), InkStyle.smooth(floatArrayOf(1f, 2f, 0.5f, 3f, 4f, 0.5f)), 0f)
+    }
+
+    @Test
+    fun fountainNibIsThinAlongTheNibAndBroadAcrossIt() {
+        val along = InkStyle.nibFactor(1f, -1f) // up-right, the nib's own direction
+        val across = InkStyle.nibFactor(1f, 1f) // down-right
+        assertTrue(along < 0.3f)
+        assertTrue(across > 0.95f)
+        // Ballpoint ignores direction; pressure still matters a little.
+        val pts = floatArrayOf(0f, 0f, 0.2f, 10f, -10f, 0.2f, 20f, -20f, 1f)
+        val h = InkStyle.halfWidths(StrokeTool.PEN, 4f, pts, 3)
+        assertTrue(h[2] > h[0])
+        assertEquals(2f, InkStyle.halfWidths(StrokeTool.HIGHLIGHTER, 4f, pts, 3)[0], 1e-6f)
+    }
+
+    @Test
+    fun newPenKindsRoundTrip() {
+        val doc = NoteDocument.create(id = "n")
+        doc.strokes += Stroke("a", StrokeTool.FOUNTAIN, 0, 3f, floatArrayOf(0f, 0f, 0.5f))
+        doc.strokes += Stroke("b", StrokeTool.PENCIL, 0, 3f, floatArrayOf(0f, 0f, 0.5f))
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc))
+        assertEquals(listOf(StrokeTool.FOUNTAIN, StrokeTool.PENCIL), back.strokes.map { it.tool })
+    }
+
+    // ---------------------------------------------------------------- stacking order
+
+    @Test
+    fun stackKeepsOldOrderAndFollowsBringToFrontAndSendToBack() {
+        val doc = NoteDocument.create(id = "n")
+        val img = ImageItem("i", "f.jpg", 0f, 0f, 10f, 10f)
+        val sh = ShapeItem("s", ShapeKind.RECTANGLE, 0f, 0f, 10f, 10f)
+        val t = TextItem("t", 0f, 0f, 10f, "x", 0, 18f, pinned = false)
+        doc.images += img; doc.shapes += sh; doc.texts += t
+        // Older notes (all z = 0): pictures, then shapes, then text.
+        assertEquals(listOf("i", "s", "t"), doc.stack(pinned = false).map { it.id })
+        assertTrue(doc.bringToFront(img))
+        assertEquals(listOf("s", "t", "i"), doc.stack(pinned = false).map { it.id })
+        assertFalse(doc.bringToFront(img))
+        assertTrue(doc.sendToBack(t))
+        assertEquals(listOf("t", "s", "i"), doc.stack(pinned = false).map { it.id })
+        assertFalse(doc.sendToBack(t))
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc))
+        assertEquals(listOf("t", "s", "i"), back.stack(pinned = false).map { it.id })
+    }
+
+    // ---------------------------------------------------------------- lists & highlight
+
+    @Test
+    fun listsToggleOnAndOff() {
+        val text = "milk\neggs\nbread"
+        val on = TextLists.applyTo(text, TextLists.toggle(text, 0, text.length, checklist = false))
+        assertEquals("• milk\n• eggs\n• bread", on)
+        val off = TextLists.applyTo(on, TextLists.toggle(on, 0, on.length, checklist = false))
+        assertEquals(text, off)
+        // Switching bullets to a checklist replaces the markers.
+        val check = TextLists.applyTo(on, TextLists.toggle(on, 0, on.length, checklist = true))
+        assertEquals("☐ milk\n☐ eggs\n☐ bread", check)
+        // Only the paragraph with the cursor.
+        val one = TextLists.applyTo(text, TextLists.toggle(text, 6, 6, checklist = true))
+        assertEquals("milk\n☐ eggs\nbread", one)
+    }
+
+    @Test
+    fun enterContinuesAListAndEndsItOnAnEmptyItem() {
+        // Typed Enter after "☑ milk": the next item gets an open box.
+        val t1 = "☑ milk\n"
+        assertEquals("☑ milk\n☐ ", TextLists.applyTo(t1, listOfNotNull(TextLists.afterNewline(t1, 6))))
+        // Enter on an empty item removes it (and the line break).
+        val t2 = "• a\n• \n"
+        assertEquals("• a\n", TextLists.applyTo(t2, listOfNotNull(TextLists.afterNewline(t2, 6))))
+        // Not a list: nothing happens.
+        assertNull(TextLists.afterNewline("plain\n", 5))
+    }
+
+    @Test
+    fun checkboxesTick() {
+        val t = "☐ call mum\n• note"
+        val ticked = TextLists.applyTo(t, listOfNotNull(TextLists.toggleCheck(t, 0)))
+        assertEquals("☑ call mum\n• note", ticked)
+        assertEquals(t, TextLists.applyTo(ticked, listOfNotNull(TextLists.toggleCheck(ticked, 0))))
+        assertNull(TextLists.toggleCheck(t, 11))
+        assertTrue(TextLists.hasAny(t))
+        assertFalse(TextLists.hasAny("a • b"))
+    }
+
+    @Test
+    fun highlightSpansRoundTrip() {
+        val doc = NoteDocument.create(id = "n")
+        doc.texts += TextItem("t", 0f, 0f, 100f, "hello", 0, 18f, listOf(TextSpan(0, 5, SpanKind.HIGHLIGHT, "-3584")))
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(doc))
+        assertEquals(listOf(TextSpan(0, 5, SpanKind.HIGHLIGHT, "-3584")), back.texts.single().spans)
+    }
+
+    @Test
+    fun templatesRoundTrip() {
+        for (bg in listOf(PageBackground.TODO, PageBackground.CORNELL, PageBackground.PLANNER, PageBackground.MUSIC)) {
+            val doc = NoteDocument.create(id = "n").also { it.background = bg }
+            assertEquals(bg, NoteSerializer.fromJson(NoteSerializer.toJson(doc)).background)
+            assertTrue(bg.isTemplate)
+        }
+        assertFalse(PageBackground.DOTS.isTemplate)
     }
 }

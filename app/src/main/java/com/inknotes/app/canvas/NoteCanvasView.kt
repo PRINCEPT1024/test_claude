@@ -24,6 +24,7 @@ import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.InkEdit
+import com.inknotes.app.model.InkStyle
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.PageObject
@@ -34,6 +35,7 @@ import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.TextLists
 import com.inknotes.app.model.TextRanges
 import com.inknotes.app.model.TextSpan
 import com.inknotes.app.model.newId
@@ -129,6 +131,9 @@ class NoteCanvasView @JvmOverloads constructor(
             renderer.darkPages = value
             invalidateBase()
         }
+
+    /** Which pen the Pen tool writes with: ballpoint ([StrokeTool.PEN]), fountain or pencil. */
+    var penType: StrokeTool = StrokeTool.PEN
 
     var penColor: Int = Color.BLACK
     var penWidth: Float = 3f
@@ -340,9 +345,9 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     /** Floating objects from bottom to top (pictures, then shapes, then text). */
+    /** Floating objects, bottom to top (hit-tests walk it backwards: topmost first). */
     private fun floatingObjects(d: NoteDocument): List<PageObject> =
-        d.images.filter { !it.pinned } + d.shapes.filter { !it.pinned } +
-            d.texts.filter { !it.pinned && it.id != renderer.hiddenTextId }
+        d.stack(pinned = false).filter { it.id != renderer.hiddenTextId }
 
     // ------------------------------------------------------------------ selection & history
 
@@ -581,7 +586,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val w = min(viewportPageWidth() * 0.6f, max(pixelWidth / density, 120f))
         val h = w * pixelHeight / max(1, pixelWidth)
         val b = placeBox(d, w, h)
-        val img = ImageItem(newId(), fileName, b[0], b[1], b[2], b[3], pinned = false)
+        val img = ImageItem(newId(), fileName, b[0], b[1], b[2], b[3], pinned = false, z = d.topZ())
         d.images += img
         selectedId = img.id
         changed(rebuildBase = false)
@@ -598,7 +603,7 @@ class NoteCanvasView @JvmOverloads constructor(
             val size = min(viewportPageWidth() * 0.35f, 180f)
             placeBox(d, size, size)
         }
-        val shape = ShapeItem(newId(), kind, b[0], b[1], b[2], b[3], style, pinned = false)
+        val shape = ShapeItem(newId(), kind, b[0], b[1], b[2], b[3], style, pinned = false, z = d.topZ())
         d.shapes += shape
         selectedId = shape.id
         changed(rebuildBase = false)
@@ -606,6 +611,85 @@ class NoteCanvasView @JvmOverloads constructor(
 
     /** The selected shape, if any. */
     fun selectedShape(): ShapeItem? = selectedObject() as? ShapeItem
+
+    // ------------------------------------------------------------------ copy, paste, order
+
+    /** Is a picture, shape or text box selected (and the text editor closed)? */
+    val hasObjectSelection: Boolean get() = !textEditing && selectedObject() != null
+
+    /** A copy of the selected object (with the ink written on a picture), for the clipboard. */
+    fun copySelection(): ObjectClip? {
+        val d = document ?: return null
+        val o = selectedObject() ?: return null
+        if (textEditing) return null
+        return ObjectClip(d.id, copyOf(o, o.id), d.strokes.filter { it.anchorId == o.id })
+    }
+
+    /**
+     * Paste [clip] into this note, centred on the screen, on top and selected. [fileName]
+     * is the picture's file in this note (it may have been copied over from another note).
+     */
+    fun paste(clip: ObjectClip, fileName: String? = null) {
+        val d = document ?: return
+        cancelGesture()
+        pushUndo()
+        val o = copyOf(clip.obj, newId(), fileName)
+        val (cx, cy) = viewportCenter()
+        o.x = cx - objW(o) / 2f
+        o.y = cy - objH(o) / 2f
+        val layout = d.layout
+        if (layout.isPaged) o.x = o.x.coerceIn(0f, max(0f, layout.width - objW(o)))
+        insertCopy(d, o, clip.ink)
+    }
+
+    /** Copy the selected object next to itself; the copy is selected. */
+    fun duplicateSelection() {
+        val d = document ?: return
+        val src = selectedObject() ?: return
+        cancelGesture()
+        pushUndo()
+        val o = copyOf(src, newId())
+        o.x += DUPLICATE_OFFSET
+        o.y += DUPLICATE_OFFSET
+        insertCopy(d, o, d.strokes.filter { it.anchorId == src.id })
+    }
+
+    private fun insertCopy(d: NoteDocument, o: PageObject, ink: List<Stroke>) {
+        o.pinned = false
+        o.z = d.topZ()
+        when (o) {
+            is ImageItem -> d.images += o
+            is ShapeItem -> d.shapes += o
+            is TextItem -> d.texts += o
+        }
+        // Ink on a picture is stored relative to the picture, so it just needs the new owner.
+        for (s in ink) d.strokes += Stroke(newId(), s.tool, s.color, s.width, s.points, o.id)
+        selectedId = o.id
+        changed()
+    }
+
+    private fun copyOf(o: PageObject, id: String, fileName: String? = null): PageObject = when (o) {
+        is ImageItem -> o.copy(id = id, fileName = fileName ?: o.fileName)
+        is ShapeItem -> o.copy(id = id)
+        is TextItem -> o.copy(id = id)
+        else -> error("unknown object")
+    }
+
+    /** Raise the selected object above everything else on its layer. */
+    fun bringSelectionToFront() = reorderSelection { d, o -> d.bringToFront(o) }
+
+    /** Lower the selected object below everything else on its layer. */
+    fun sendSelectionToBack() = reorderSelection { d, o -> d.sendToBack(o) }
+
+    private fun reorderSelection(op: (NoteDocument, PageObject) -> Boolean) {
+        val d = document ?: return
+        val o = selectedObject() ?: return
+        val before = snapshot()
+        if (op(d, o)) {
+            pushUndo(before)
+            changed()
+        }
+    }
 
     private var styleMergeKey: String? = null
     private var styleMergeVersion = -1
@@ -668,7 +752,9 @@ class NoteCanvasView @JvmOverloads constructor(
                 if (!existing.pinned) selectedId = existing.id
             }
         } else {
-            val item = TextItem(newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false, align = align)
+            val item = TextItem(
+                newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false, align = align, z = d.topZ(),
+            )
             d.texts += item
             selectedId = item.id
         }
@@ -770,8 +856,10 @@ class NoteCanvasView @JvmOverloads constructor(
         canvas.scale(scale, scale)
         renderer.drawFloatingLayer(canvas, d, bitmapProvider)
         if (gesture == Gesture.DRAW && liveCount > 0) {
-            val t = if (tool == Tool.HIGHLIGHTER) StrokeTool.HIGHLIGHTER else StrokeTool.PEN
-            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, livePoints, liveCount)
+            // Shown smoothed exactly as it will be kept, so nothing jumps on lift.
+            val t = liveTool()
+            val pts = if (liveCount >= 3) InkStyle.smooth(livePoints.copyOf(liveCount * 3)) else livePoints
+            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, pts, liveCount)
         }
         if (renderer.hiddenStrokeIds.isNotEmpty()) {
             // Lassoed ink being moved: drawn here, transformed, instead of in the page layer.
@@ -889,8 +977,7 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     private fun pinnedObjects(d: NoteDocument): List<PageObject> =
-        d.images.filter { it.pinned } + d.shapes.filter { it.pinned } +
-            d.texts.filter { it.pinned && it.id != renderer.hiddenTextId }
+        d.stack(pinned = true).filter { it.id != renderer.hiddenTextId }
 
     /** Screen centre of an object's pin badge, or null when it is too small to show one. */
     private fun badgeScreen(o: PageObject): FloatArray? {
@@ -1530,7 +1617,9 @@ class NoteCanvasView @JvmOverloads constructor(
                 } else {
                     val px = toPageX(x)
                     val py = toPageY(y)
-                    listener?.onTextRequested(hitText(px, py, d), px, py)
+                    val t = hitText(px, py, d)
+                    // A tap on a checklist box ticks it instead of opening the editor.
+                    if (t == null || !toggleCheckbox(t, px, py)) listener?.onTextRequested(t, px, py)
                 }
             }
             Gesture.BUTTON -> {
@@ -1551,6 +1640,8 @@ class NoteCanvasView @JvmOverloads constructor(
                 val o = activeObj
                 if (gestureModified) {
                     changed(rebuildBase = false)
+                } else if (o is TextItem && toggleCheckbox(o, toPageX(x), toPageY(y))) {
+                    // Ticked a checklist box.
                 } else if (o is TextItem && (tool == Tool.TEXT || activeWasSelected)) {
                     // Tap on a text box with the Text tool, or a second tap on a selected
                     // one: start typing.
@@ -1561,11 +1652,36 @@ class NoteCanvasView @JvmOverloads constructor(
                 if (gestureModified) changed(rebuildBase = false)
             }
             Gesture.SELECT_TAP -> {
-                if (selectedId != null) { selectedId = null; invalidate() }
+                val px = toPageX(x)
+                val py = toPageY(y)
+                val t = hitText(px, py, d)
+                if (t == null || !toggleCheckbox(t, px, py)) {
+                    if (selectedId != null) { selectedId = null; invalidate() }
+                }
             }
             else -> Unit
         }
         endGesture()
+    }
+
+    /** Tick or untick the checklist box under page point (px, py) in [t], if there is one. */
+    private fun toggleCheckbox(t: TextItem, px: Float, py: Float): Boolean {
+        val p = local(t, px, py)
+        val ls = renderer.checkboxAt(t, p[0], p[1], CHECKBOX_SLOP_PX / scale)
+        if (ls < 0) return false
+        val e = TextLists.toggleCheck(t.text, ls) ?: return false
+        commitTextBox(t.id, t.x, t.y, t.width, TextLists.applyTo(t.text, listOf(e)), t.spans, t.size, t.color, t.align)
+        return true
+    }
+
+    /** Rewrite a text box's text (undoable), refitting a box that fitted its text exactly. */
+    fun rewriteText(t: TextItem, text: String, spans: List<TextSpan>) {
+        var width = t.width
+        if (TextRanges.fitsContent(t.width, renderer.naturalTextWidth(t))) {
+            val natural = renderer.naturalTextWidth(t.copy(text = text, spans = spans))
+            width = min(natural + 1f, max(NoteRenderer.MAX_TEXT_WIDTH, t.width)).coerceAtLeast(1f)
+        }
+        commitTextBox(t.id, t.x, t.y, width, text, spans, t.size, t.color, t.align)
     }
 
     private fun cancelGesture() {
@@ -1619,10 +1735,13 @@ class NoteCanvasView @JvmOverloads constructor(
         liveCount++
     }
 
+    private fun liveTool(): StrokeTool = if (tool == Tool.HIGHLIGHTER) StrokeTool.HIGHLIGHTER else penType
+
     private fun commitLiveStroke(d: NoteDocument) {
         if (liveCount == 0) return
-        val strokeTool = if (tool == Tool.HIGHLIGHTER) StrokeTool.HIGHLIGHTER else StrokeTool.PEN
-        var stroke = Stroke(newId(), strokeTool, liveColor, liveWidth, livePoints.copyOf(liveCount * 3))
+        // Smoothing takes the hand jitter out of the line (the ends stay put).
+        val points = InkStyle.smooth(livePoints.copyOf(liveCount * 3))
+        var stroke = Stroke(newId(), liveTool(), liveColor, liveWidth, points)
         stroke = Geometry.anchorIfOnPinnedImage(stroke, d.images)
         pushUndo()
         d.strokes += stroke
@@ -1952,6 +2071,10 @@ class NoteCanvasView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_UNDO = 100
+        /** How far a duplicate sits from its original (page units). */
+        private const val DUPLICATE_OFFSET = 24f
+        /** Extra reach around a checklist box for taps (screen pixels). */
+        private const val CHECKBOX_SLOP_PX = 10f
         const val MIN_OBJECT_SIZE = 40f
         const val MAX_OBJECT_SIZE = 6000f
         /** Room below the last sheet for its page number. */

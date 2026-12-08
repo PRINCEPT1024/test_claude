@@ -51,7 +51,7 @@ object PdfExporter {
             c.scale(PageLayout.PT_PER_UNIT, PageLayout.PT_PER_UNIT)
             c.translate(0f, -top)
             c.clipRect(sheet)
-            r.drawPaper(c, doc.background, sheet, doc.paperColor)
+            r.drawPaper(c, doc.background, sheet, doc.paperColor, sheet)
             r.drawContent(c, doc, bitmaps)
             r.drawFloatingLayer(c, doc, bitmaps)
             pdf.finishPage(page)

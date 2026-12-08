@@ -130,10 +130,19 @@
         android:paddingStart="12dp"
         android:paddingEnd="8dp">
 
+        <!-- Pen tool: ballpoint / fountain / pencil. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/pen_type"
+            style="@style/FormatDropdown"
+            android:contentDescription="@string/pen_type"
+            android:visibility="gone" />
+
+        <!-- Shares the row with the slider; scrolls when the colours don't fit. -->
         <HorizontalScrollView
-            android:layout_width="wrap_content"
+            android:id="@+id/swatch_scroll"
+            android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="0"
+            android:layout_weight="1"
             android:scrollbars="none">
 
             <LinearLayout
@@ -354,6 +363,69 @@
         </LinearLayout>
     </HorizontalScrollView>
 
+    <!-- Actions for the selected picture / shape / text box (and Paste). -->
+    <HorizontalScrollView
+        android:id="@+id/object_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/object_copy"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/copy"
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_copy" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/object_paste"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/paste"
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_paste" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/object_duplicate"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/duplicate"
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_duplicate" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/object_front"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/bring_to_front"
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_to_front" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/object_back"
+                style="@style/Widget.Material3.Button.TextButton.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/send_to_back"
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_to_back" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <!-- Text formatting (shown for the Text tool / while editing a text box) -->
     <HorizontalScrollView
         android:id="@+id/text_format_bar"
@@ -403,6 +475,33 @@
                 style="@style/FormatToggle"
                 android:contentDescription="@string/underline"
                 android:text="U" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_highlight"
+                style="@style/FormatIconToggle"
+                android:layout_marginEnd="4dp"
+                android:checkable="false"
+                android:contentDescription="@string/highlight"
+                android:tooltipText="@string/highlight"
+                app:icon="@drawable/ic_highlighter" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_bullets"
+                style="@style/FormatIconToggle"
+                android:layout_marginEnd="4dp"
+                android:checkable="true"
+                android:contentDescription="@string/bullet_list"
+                android:tooltipText="@string/bullet_list"
+                app:icon="@drawable/ic_list_bulleted" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_checklist"
+                style="@style/FormatIconToggle"
+                android:layout_marginEnd="4dp"
+                android:checkable="true"
+                android:contentDescription="@string/checklist"
+                android:tooltipText="@string/checklist"
+                app:icon="@drawable/ic_checklist" />
 
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/text_align"
