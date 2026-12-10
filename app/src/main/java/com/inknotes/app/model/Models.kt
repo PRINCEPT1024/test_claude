@@ -271,6 +271,9 @@ class NoteDocument(
     val shapes: MutableList<ShapeItem> = mutableListOf(),
     var paperColor: Int = PaperColors.DEFAULT,
 ) {
+    /** Header / footer printed on every sheet (and the Cornell template's topic and date). */
+    var pageHeader: PageHeader = PageHeader()
+
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
     fun shape(id: String?): ShapeItem? = if (id == null) null else shapes.firstOrNull { it.id == id }
@@ -317,7 +320,7 @@ class NoteDocument(
         texts.mapTo(mutableListOf()) { it.copy() },
         shapes.mapTo(mutableListOf()) { it.copy() },
         paperColor,
-    )
+    ).also { it.pageHeader = pageHeader.copy() }
 
     val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty()
 
@@ -332,6 +335,31 @@ class NoteDocument(
             return NoteDocument(id, title, now, now, layout = layout, paperColor = PaperColors.sanitize(paperColor))
         }
     }
+}
+
+/**
+ * What is printed at the top and bottom of every sheet. The Cornell template always shows the
+ * topic and date in its header band; [showHeader] / [showFooter] add a header line and a footer
+ * to every other page style.
+ */
+data class PageHeader(
+    /** Topic shown in the header. Blank means "use the note's title". */
+    val topic: String = "",
+    /** Date shown in the header; 0 means the note's creation date. */
+    val dateMillis: Long = 0L,
+    val showDate: Boolean = true,
+    val showHeader: Boolean = false,
+    val showFooter: Boolean = false,
+    val footerText: String = "",
+    val pageNumbers: Boolean = true,
+) {
+    fun topicOr(title: String): String = topic.ifBlank { title }
+    fun dateOr(createdAt: Long): Long = if (dateMillis > 0L) dateMillis else createdAt
+
+    /** Page number printed in the footer of sheet [index] (0-based); blank when switched off. */
+    fun pageLabel(index: Int): String = if (pageNumbers) "${index + 1}" else ""
+
+    val isDefault: Boolean get() = this == PageHeader()
 }
 
 data class NoteSummary(

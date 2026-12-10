@@ -1,5 +1,6 @@
 package com.inknotes.app
 
+import com.inknotes.app.model.AutoText
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.CropMath
 import com.inknotes.app.model.CropShape
@@ -10,6 +11,7 @@ import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.PageHeader
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.PaperColors
 import com.inknotes.app.model.LineStyle
@@ -666,5 +668,60 @@ class ModelTest {
             assertTrue(bg.isTemplate)
         }
         assertFalse(PageBackground.DOTS.isTemplate)
+    }
+
+    @Test
+    fun pageHeaderRoundTrip() {
+        val plain = NoteDocument.create(id = "n")
+        // Defaults aren't written, and older notes load with the defaults.
+        assertFalse(NoteSerializer.toJson(plain).contains("pageHeader"))
+        assertTrue(NoteSerializer.fromJson(NoteSerializer.toJson(plain)).pageHeader.isDefault)
+
+        val h = PageHeader(
+            topic = "Photosynthesis", dateMillis = 1_700_000_000_000L, showDate = false,
+            showHeader = true, showFooter = true, footerText = "Biology", pageNumbers = false,
+        )
+        val doc = NoteDocument.create(id = "n", title = "Bio").also { it.pageHeader = h }
+        assertEquals(h, NoteSerializer.fromJson(NoteSerializer.toJson(doc)).pageHeader)
+        assertEquals(h, doc.snapshotCopy().pageHeader)
+    }
+
+    @Test
+    fun pageHeaderFallbacks() {
+        val h = PageHeader()
+        assertEquals("My title", h.topicOr("My title"))
+        assertEquals("Topic", h.copy(topic = "Topic").topicOr("My title"))
+        assertEquals(42L, h.dateOr(42L))
+        assertEquals(7L, h.copy(dateMillis = 7L).dateOr(42L))
+        assertEquals("3", h.pageLabel(2))
+        assertEquals("", h.copy(pageNumbers = false).pageLabel(2))
+    }
+
+    @Test
+    fun autoTextWords() {
+        assertEquals(6, AutoText.wordStart("hello teh", 9))
+        assertEquals(0, AutoText.wordStart("don't", 5))
+        assertEquals(1, AutoText.wordStart("'quote", 6))
+        assertEquals(-1, AutoText.wordStart("abc123", 6))
+        assertEquals(-1, AutoText.wordStart("a@bcd", 5))
+        assertEquals(-1, AutoText.wordStart("hi ", 3))
+        assertTrue(AutoText.isBoundary(' '))
+        assertTrue(AutoText.isBoundary('.'))
+        assertFalse(AutoText.isBoundary('a'))
+        assertEquals("The", AutoText.matchCase("Teh", "the"))
+        assertEquals("THE", AutoText.matchCase("TEH", "the"))
+        assertEquals("the", AutoText.matchCase("teh", "the"))
+    }
+
+    @Test
+    fun autoTextSentenceStarts() {
+        assertTrue(AutoText.isSentenceStart("a", 0))
+        assertTrue(AutoText.isSentenceStart("Done. n", 6))
+        assertTrue(AutoText.isSentenceStart("Why?  n", 6))
+        assertFalse(AutoText.isSentenceStart("one, n", 5))
+        assertFalse(AutoText.isSentenceStart("word", 2))
+        assertTrue(AutoText.isSentenceStart("x\nn", 2))
+        assertTrue(AutoText.isSentenceStart("• n", 2))
+        assertTrue(AutoText.isSentenceStart("☐ n", 2))
     }
 }

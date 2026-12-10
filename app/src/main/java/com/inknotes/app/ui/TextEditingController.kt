@@ -216,6 +216,29 @@ class TextEditingController(
     private fun setUnderline(on: Boolean) =
         toggle(SpanKind.UNDERLINE, on, { editor.setUnderline(on) }) { it.copy(underline = on) }
 
+    // Keyboard shortcuts act only on text being edited or a selected text box.
+
+    /** Ctrl+B / Ctrl+I / Ctrl+U. False when there is no text to format. */
+    fun toggleBold(): Boolean = isActive.also { if (it) setBold(!currentStyle.bold) }
+    fun toggleItalic(): Boolean = isActive.also { if (it) setItalic(!currentStyle.italic) }
+    fun toggleUnderline(): Boolean = isActive.also { if (it) setUnderline(!currentStyle.underline) }
+
+    /** Ctrl+Shift+8 (bullets) / Ctrl+Shift+9 (checklist). */
+    fun toggleList(checklist: Boolean): Boolean = isActive.also { if (it) setList(checklist) }
+
+    /** Ctrl+Shift+L / E / R / J. */
+    fun alignFromKeyboard(align: TextAlign): Boolean = isActive.also { if (it) setAlign(align) }
+
+    /** Ctrl+Shift+. / Ctrl+Shift+, : next or previous text size. */
+    fun stepSize(up: Boolean): Boolean {
+        if (!isActive) return false
+        val sizes = RichText.SIZES
+        val cur = currentStyle.size
+        val next = if (up) sizes.firstOrNull { it > cur } ?: sizes.last() else sizes.lastOrNull { it < cur } ?: sizes.first()
+        if (next != cur) setSize(next)
+        return true
+    }
+
     fun setColor(color: Int) = format(
         { editor.setColor(color) },
         { t, n -> RichText.apply(t, 0, n, SpanKind.COLOR, color.toString()) },

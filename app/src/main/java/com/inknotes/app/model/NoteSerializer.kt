@@ -20,6 +20,7 @@ object NoteSerializer {
         root.put("background", doc.background.name)
         root.put("layout", doc.layout.name)
         root.put("paperColor", doc.paperColor)
+        if (!doc.pageHeader.isDefault) root.put("pageHeader", headerToJson(doc.pageHeader))
 
         val images = JSONArray()
         for (img in doc.images) {
@@ -115,6 +116,7 @@ object NoteSerializer {
                 .getOrDefault(PageLayout.INFINITE),
             paperColor = PaperColors.sanitize(root.optInt("paperColor", PaperColors.DEFAULT)),
         )
+        root.optJSONObject("pageHeader")?.let { doc.pageHeader = headerFromJson(it) }
         root.optJSONArray("images")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
@@ -224,6 +226,28 @@ object NoteSerializer {
             if (end > start) out += TextSpan(start, end, kind, o.optString("v", ""))
         }
         return out
+    }
+
+    private fun headerToJson(h: PageHeader): JSONObject = JSONObject()
+        .put("topic", h.topic)
+        .put("date", h.dateMillis)
+        .put("showDate", h.showDate)
+        .put("header", h.showHeader)
+        .put("footer", h.showFooter)
+        .put("footerText", h.footerText)
+        .put("pageNumbers", h.pageNumbers)
+
+    private fun headerFromJson(o: JSONObject): PageHeader {
+        val d = PageHeader()
+        return PageHeader(
+            topic = o.optString("topic", d.topic),
+            dateMillis = o.optLong("date", d.dateMillis).coerceAtLeast(0L),
+            showDate = o.optBoolean("showDate", d.showDate),
+            showHeader = o.optBoolean("header", d.showHeader),
+            showFooter = o.optBoolean("footer", d.showFooter),
+            footerText = o.optString("footerText", d.footerText),
+            pageNumbers = o.optBoolean("pageNumbers", d.pageNumbers),
+        )
     }
 
     fun metaJson(doc: NoteDocument): String = JSONObject()

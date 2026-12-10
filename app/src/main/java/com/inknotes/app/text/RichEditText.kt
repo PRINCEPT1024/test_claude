@@ -8,6 +8,7 @@ import android.text.TextWatcher
 import android.graphics.Rect
 import android.view.ActionMode
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
@@ -58,16 +59,37 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     private var keptStart = -1
     private var keptEnd = -1
 
+    /** Hardware-keyboard auto-correction (see [AutoCorrector]). */
+    private val autoCorrector = AutoCorrector(this)
+
+    /**
+     * Spelling suggestions and auto-correction: the on-screen keyboard's, the system spell
+     * checker's underlines, and [AutoCorrector] for a hardware keyboard. Off: none of them.
+     */
+    var spellCheck = true
+        set(value) {
+            if (field == value) return
+            field = value
+            autoCorrector.enabled = value
+            applyInputType()
+            context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.restartInput(this)
+        }
+
+    private fun applyInputType() {
+        inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+            (if (spellCheck) InputType.TYPE_TEXT_FLAG_AUTO_CORRECT else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        setHorizontallyScrolling(false)
+        maxLines = Int.MAX_VALUE
+    }
+
     init {
         background = null
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
         gravity = Gravity.TOP or Gravity.START
-        inputType = InputType.TYPE_CLASS_TEXT or
-            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setHorizontallyScrolling(false)
-        maxLines = Int.MAX_VALUE
+        applyInputType()
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
@@ -90,9 +112,11 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
                 insertEnd = -1
                 keptStart = -1; keptEnd = -1
                 // Enter in a list starts the next item (or ends the list on an empty item).
+                var listEdited = false
                 if (!loading && !applyingList && end > start && start >= 0 && s[end - 1] == '\n') {
-                    TextLists.afterNewline(s, end - 1)?.let { e -> editForList(s, listOf(e)) }
+                    TextLists.afterNewline(s, end - 1)?.let { e -> editForList(s, listOf(e)); listEdited = true }
                 }
+                if (!loading && !applyingList && !listEdited) autoCorrector.afterInsert(s, start, end)
                 ListDecor.decorate(s, paint)
                 inTextChange = false
                 if (!loading) onStyleStateChanged?.invoke()
@@ -123,8 +147,19 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     fun load(content: CharSequence) {
         loading = true
         keptStart = -1; keptEnd = -1
+        autoCorrector.reset()
         setText(content)
         loading = false
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (autoCorrector.onKeyDown(event)) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onDetachedFromWindow() {
+        autoCorrector.release()
+        super.onDetachedFromWindow()
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -205,9 +240,30 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
         return if (lx >= min(x0, x1) - slop && lx <= max(x0, x1) + slop) ls else -1
     }
 
-    /** Paste plain text so it takes the current typing style. */
-    override fun onTextContextMenuItem(id: Int): Boolean =
-        super.onTextContextMenuItem(if (id == android.R.id.paste) android.R.id.pasteAsPlainText else id)
+    /**
+     * Called instead of pasting when the clipboard holds a picture, or a shape / handwriting
+     * copied in InkNotes: they can't go inside a text box, so the page pastes them.
+     */
+    var onPasteObject: (() -> Unit)? = null
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        if ((id == android.R.id.paste || id == android.R.id.pasteAsPlainText) && clipIsNotText()) {
+            onPasteObject?.let { it(); return true }
+        }
+        return super.onTextContextMenuItem(if (id == android.R.id.paste) android.R.id.pasteAsPlainText else id)
+    }
+
+    private fun clipIsNotText(): Boolean {
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java) ?: return false
+        val desc = runCatching { cm.primaryClipDescription }.getOrNull() ?: return false
+        if (desc.hasMimeType("image/*")) return true
+        // An InkNotes copy of a shape or handwriting is an empty text clip.
+        if (desc.label?.toString() == com.inknotes.app.canvas.ObjectClip.CLIP_LABEL) {
+            val clip = runCatching { cm.primaryClip }.getOrNull() ?: return false
+            return clip.itemCount == 0 || clip.getItemAt(0).uri != null || clip.getItemAt(0).text.isNullOrEmpty()
+        }
+        return false
+    }
 
     private fun hasRange(): Boolean = selectionStart in 0 until selectionEnd
 

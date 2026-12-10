@@ -70,6 +70,11 @@
     </item>
 
     <item
+        android:id="@+id/action_header_footer"
+        android:title="@string/header_footer"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_page_color"
         android:title="@string/page_color"
         app:showAsAction="never" />
@@ -83,6 +88,17 @@
         android:id="@+id/action_dark_pages"
         android:checkable="true"
         android:title="@string/dark_pages"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_spellcheck"
+        android:checkable="true"
+        android:title="@string/spellcheck"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_shortcuts"
+        android:title="@string/keyboard_shortcuts"
         app:showAsAction="never" />
 
     <item

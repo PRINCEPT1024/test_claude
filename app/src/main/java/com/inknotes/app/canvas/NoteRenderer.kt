@@ -14,6 +14,7 @@ import android.text.Layout
 import android.text.SpannableString
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.graphics.ColorUtils
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.DarkInk
@@ -126,8 +127,13 @@ class NoteRenderer {
     /**
      * Fill with the note's paper colour and draw its ruling/grid/dots or template. [page] is
      * the whole sheet in page mode (templates are laid out on it); null on the infinite canvas.
+     * With [doc], the Cornell template shows the note's topic and date, and in page mode the
+     * header / footer chosen in [NoteDocument.pageHeader] is printed on sheet [pageIndex].
      */
-    fun drawPaper(canvas: Canvas, style: PageBackground, visible: RectF, color: Int, page: RectF? = null) {
+    fun drawPaper(
+        canvas: Canvas, style: PageBackground, visible: RectF, color: Int, page: RectF? = null,
+        doc: NoteDocument? = null, pageIndex: Int = 0,
+    ) {
         canvas.drawColor(color)
         if (color != linePaper) {
             linePaper = color
@@ -157,7 +163,7 @@ class NoteRenderer {
                 templatePaint.color = linePaint.color
                 labelPaint.color = ColorUtils.blendARGB(linePaint.color, Color.BLACK, 0.15f)
                 if (page != null) {
-                    drawTemplate(canvas, style, page, visible)
+                    drawTemplate(canvas, style, page, visible, doc)
                 } else {
                     // Infinite canvas: the template repeats on A4-sized blocks down the page.
                     val w = PageLayout.A4_PORTRAIT.width
@@ -166,7 +172,7 @@ class NoteRenderer {
                         var k = floor(visible.top / h).toInt()
                         while (k * h <= visible.bottom) {
                             sheetRect.set(0f, k * h, w, (k + 1) * h)
-                            drawTemplate(canvas, style, sheetRect, visible)
+                            drawTemplate(canvas, style, sheetRect, visible, doc)
                             k++
                         }
                     }
@@ -189,6 +195,7 @@ class NoteRenderer {
                 }
             }
         }
+        if (page != null && doc != null) drawHeaderFooter(canvas, style, page, visible, doc, pageIndex)
     }
 
     private val templatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f }
@@ -198,9 +205,77 @@ class NoteRenderer {
     }
     private val sheetRect = RectF()
     private val cellRect = RectF()
+    private val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 18f }
+    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f }
+    private val dateFormat: java.text.DateFormat = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+
+    /** Readable text colour on paper [paper]. */
+    private fun sheetTextColor(paper: Int): Int =
+        if (ColorUtils.calculateLuminance(paper) > 0.45) 0xFF3C3C3C.toInt() else 0xFFE2E2E2.toInt()
+
+    private fun formatDate(millis: Long): String = dateFormat.format(java.util.Date(millis))
+
+    private fun fit(text: String, paint: TextPaint, width: Float): String =
+        if (width <= 0f) "" else TextUtils.ellipsize(text, paint, width, TextUtils.TruncateAt.END).toString()
+
+    /**
+     * Cornell header band: "Topic" (the note's topic or title) on the left and "Date" on the
+     * right, so every sheet says what it is about.
+     */
+    private fun drawCornellHeading(canvas: Canvas, s: RectF, bandBottom: Float, doc: NoteDocument?) {
+        val m = PageLayout.PAGE_MARGIN
+        val left = s.left + m
+        val right = s.right - m
+        val base = bandBottom - 14f
+        val topicLabel = "Topic"
+        val dateLabel = "Date"
+        headerPaint.color = sheetTextColor(linePaper)
+        headerPaint.isFakeBoldText = true
+        val topic = doc?.let { it.pageHeader.topicOr(it.title) }.orEmpty()
+        val date = doc?.let { formatDate(it.pageHeader.dateOr(it.createdAt)) }.orEmpty()
+        // Date block on the right.
+        val dateW = headerPaint.measureText(date)
+        val dateLabelW = labelPaint.measureText(dateLabel)
+        val dateX = right - max(dateW, 150f)
+        canvas.drawText(dateLabel, dateX - dateLabelW - 8f, base, labelPaint)
+        canvas.drawText(date, dateX, base, headerPaint)
+        // Topic fills the rest.
+        val topicLabelW = labelPaint.measureText(topicLabel)
+        val topicX = left + topicLabelW + 8f
+        canvas.drawText(topicLabel, left, base, labelPaint)
+        canvas.drawText(fit(topic, headerPaint, dateX - dateLabelW - 24f - topicX), topicX, base, headerPaint)
+        headerPaint.isFakeBoldText = false
+    }
+
+    /** The optional header (topic and date) and footer (text and page number) of a sheet. */
+    private fun drawHeaderFooter(canvas: Canvas, style: PageBackground, s: RectF, visible: RectF, doc: NoteDocument, index: Int) {
+        val h = doc.pageHeader
+        val m = PageLayout.PAGE_MARGIN
+        val left = s.left + m
+        val right = s.right - m
+        smallPaint.color = sheetTextColor(linePaper)
+        if (h.showHeader && style != PageBackground.CORNELL && visible.top <= s.top + m) {
+            val y = s.top + m * 0.6f
+            val date = if (h.showDate) formatDate(h.dateOr(doc.createdAt)) else ""
+            val dateW = smallPaint.measureText(date)
+            if (date.isNotEmpty()) canvas.drawText(date, right - dateW, y, smallPaint)
+            val topic = fit(h.topicOr(doc.title), smallPaint, right - left - dateW - 24f)
+            smallPaint.isFakeBoldText = true
+            canvas.drawText(topic, left, y, smallPaint)
+            smallPaint.isFakeBoldText = false
+        }
+        if (h.showFooter && visible.bottom >= s.bottom - m) {
+            val y = s.bottom - m * 0.35f
+            val number = h.pageLabel(index)
+            val numberW = smallPaint.measureText(number)
+            if (number.isNotEmpty()) canvas.drawText(number, right - numberW, y, smallPaint)
+            val text = h.footerText.trim()
+            if (text.isNotEmpty()) canvas.drawText(fit(text, smallPaint, right - left - numberW - 24f), left, y, smallPaint)
+        }
+    }
 
     /** Lay out a template on sheet [s] (only what's inside [visible] is drawn). */
-    private fun drawTemplate(canvas: Canvas, style: PageBackground, s: RectF, visible: RectF) {
+    private fun drawTemplate(canvas: Canvas, style: PageBackground, s: RectF, visible: RectF, doc: NoteDocument?) {
         if (!RectF.intersects(s, visible)) return
         canvas.save()
         canvas.clipRect(s)
@@ -243,6 +318,7 @@ class NoteRenderer {
                 hLine(header, s.left + m * 0.5f, s.right - m * 0.5f, templatePaint)
                 hLine(summary, s.left + m * 0.5f, s.right - m * 0.5f, templatePaint)
                 canvas.drawLine(cue, header, cue, summary, templatePaint)
+                if (header >= visible.top - 2f && top <= visible.bottom) drawCornellHeading(canvas, s, header, doc)
             }
             PageBackground.PLANNER -> {
                 // A week: Monday–Thursday on the left, Friday–Sunday and a notes box on the right.
@@ -305,7 +381,7 @@ class NoteRenderer {
     ) {
         val layout = doc.layout
         if (!layout.isPaged) {
-            drawPaper(canvas, doc.background, visible, displayPaper(doc))
+            drawPaper(canvas, doc.background, visible, displayPaper(doc), doc = doc)
             drawContent(canvas, doc, bitmaps)
             return
         }
@@ -317,7 +393,7 @@ class NoteRenderer {
             canvas.save()
             canvas.clipRect(page)
             tmpRect.setIntersect(page, visible)
-            drawPaper(canvas, doc.background, tmpRect, displayPaper(doc), page)
+            drawPaper(canvas, doc.background, tmpRect, displayPaper(doc), page, doc, index)
             drawContent(canvas, doc, bitmaps)
             canvas.restore()
             if (showPageNumbers) {
@@ -673,7 +749,7 @@ class NoteRenderer {
             canvas.translate((outW - layout.width * s) / 2f, (outH - layout.height * s) / 2f)
             canvas.scale(s, s)
             canvas.clipRect(page)
-            drawPaper(canvas, doc.background, page, displayPaper(doc), page)
+            drawPaper(canvas, doc.background, page, displayPaper(doc), page, doc, 0)
             drawContent(canvas, doc, bitmaps)
             drawFloatingLayer(canvas, doc, bitmaps)
             return bmp

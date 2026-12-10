@@ -359,6 +359,14 @@ class NoteCanvasView @JvmOverloads constructor(
             listener?.onSelectionChanged()
         }
 
+    /** Deselect the selected object (Esc). False when nothing was selected. */
+    fun clearObjectSelection(): Boolean {
+        if (selectedId == null) return false
+        selectedId = null
+        invalidate()
+        return true
+    }
+
     /** The selected text box while the editor is closed (the format bar then styles all of it). */
     fun selectedTextBox(): TextItem? = if (textEditing) null else selectedObject() as? TextItem
 
@@ -631,15 +639,108 @@ class NoteCanvasView @JvmOverloads constructor(
      */
     fun paste(clip: ObjectClip, fileName: String? = null) {
         val d = document ?: return
+        val obj = clip.obj
+        if (obj == null) {
+            pasteInk(d, clip.ink)
+            return
+        }
         cancelGesture()
         pushUndo()
-        val o = copyOf(clip.obj, newId(), fileName)
+        val o = copyOf(obj, newId(), fileName)
         val (cx, cy) = viewportCenter()
         o.x = cx - objW(o) / 2f
         o.y = cy - objH(o) / 2f
         val layout = d.layout
         if (layout.isPaged) o.x = o.x.coerceIn(0f, max(0f, layout.width - objW(o)))
         insertCopy(d, o, clip.ink)
+    }
+
+    /** Handwriting copied with the lasso, centred on the screen; it becomes the lasso selection. */
+    private fun pasteInk(d: NoteDocument, ink: List<Stroke>) {
+        if (ink.isEmpty()) return
+        cancelGesture()
+        pushUndo()
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (st in ink) {
+            val sb = st.bounds
+            l = min(l, sb[0]); t = min(t, sb[1]); r = max(r, sb[2]); b = max(b, sb[3])
+        }
+        val (cx, cy) = viewportCenter()
+        val dx = cx - (l + r) / 2f
+        val dy = cy - (t + b) / 2f
+        val copies = ink.map { st ->
+            Geometry.anchorIfOnPinnedImage(InkEdit.transform(st, 1f, 0f, 0f, 1f, dx, dy, newId()), d.images)
+        }
+        d.strokes += copies
+        selectedId = null
+        selectLasso(d, copies.mapTo(LinkedHashSet()) { it.id })
+        changed()
+    }
+
+    /** The lassoed ink, in page coordinates, for the clipboard. */
+    fun copyLassoSelection(): ObjectClip? {
+        val d = document ?: return null
+        if (lassoStrokes.isEmpty()) return null
+        return ObjectClip(d.id, null, lassoStrokes.map { it.page })
+    }
+
+    /**
+     * A new text box holding plain [text] (pasted from another app), centred on the screen and
+     * selected.
+     */
+    fun addTextBox(text: String, size: Float, color: Int, align: TextAlign = TextAlign.LEFT) {
+        val d = document ?: return
+        if (text.isBlank()) return
+        cancelGesture()
+        val probe = TextItem(newId(), 0f, 0f, NoteRenderer.MAX_TEXT_WIDTH, text, color, size, emptyList(), align = align)
+        val maxW = if (d.layout.isPaged) max(160f, d.layout.width - 2 * PageLayout.PAGE_MARGIN) else NoteRenderer.MAX_TEXT_WIDTH
+        val w = min(renderer.naturalTextWidth(probe) + 1f, maxW).coerceAtLeast(size)
+        probe.width = w
+        val h = renderer.textHeight(probe)
+        val (cx, cy) = viewportCenter()
+        var x = cx - w / 2f
+        if (d.layout.isPaged) x = x.coerceIn(0f, max(0f, d.layout.width - w))
+        commitTextBox(null, x, cy - h / 2f, w, text, emptyList(), size, color, align)
+    }
+
+    /** Zoom in or out about the centre of the screen (keyboard shortcuts). */
+    fun zoomBy(factor: Float) {
+        if (width == 0) return
+        zoomAround(width / 2f, height / 2f, factor)
+        clampTransform()
+        invalidateBase()
+    }
+
+    /** Scroll the page by a fraction of the screen (keyboard shortcuts). */
+    fun scrollByScreens(fx: Float, fy: Float) {
+        tx -= fx * width
+        ty -= fy * height
+        clampTransform()
+        invalidateBase()
+    }
+
+    private var nudgeVersion = -1
+
+    /**
+     * Move the selected object, or the lassoed ink, by (dx, dy) page units. A run of nudges is
+     * one undo step. False when nothing is selected.
+     */
+    fun nudgeSelection(dx: Float, dy: Float): Boolean {
+        val d = document ?: return false
+        if (textEditing) return false
+        val o = selectedObject()
+        if (o == null && lassoStrokes.isEmpty()) return false
+        if (nudgeVersion != historyVersion) pushUndo()
+        nudgeVersion = historyVersion
+        if (o != null) {
+            o.x += dx
+            o.y += dy
+            changed(rebuildBase = false)
+        } else {
+            lassoMatrix.setTranslate(dx, dy)
+            endLassoTransform(true)
+        }
+        return true
     }
 
     /** Copy the selected object next to itself; the copy is selected. */

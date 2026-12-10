@@ -1,14 +1,21 @@
 package com.inknotes.app.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
 import android.util.LruCache
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -24,6 +31,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -55,6 +63,7 @@ import com.inknotes.app.model.ShapeItem
 import com.inknotes.app.model.ShapeKind
 import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.StrokeTool
+import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +96,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var penTypeButton: MaterialButton
     private lateinit var objectBar: View
     private lateinit var lassoHint: TextView
+    private lateinit var lassoCopy: MaterialButton
     private lateinit var lassoDuplicate: MaterialButton
     private lateinit var lassoDelete: MaterialButton
     private lateinit var textController: TextEditingController
@@ -188,6 +198,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         textController = TextEditingController(
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
+        textController.editor.onPasteObject = { paste() }
+        textController.editor.spellCheck = prefs.getBoolean(KEY_SPELLCHECK, true)
+        clipboard.addPrimaryClipChangedListener(clipListener)
         onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
         canvasView.listener = this
@@ -307,6 +320,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         penTypeButton.text = getString(R.string.dropdown, getString(penLabel(canvasView.penType)))
         lassoHint.isVisible = lassoMode
         lassoHint.setText(if (lassoSelected) R.string.lasso_selected_hint else R.string.lasso_hint)
+        lassoCopy.isVisible = lassoSelected
         lassoDuplicate.isVisible = lassoSelected
         lassoDelete.isVisible = lassoSelected
 
@@ -509,7 +523,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
-        menu.findItem(R.id.action_paste)?.isEnabled = ObjectClip.current != null
+        menu.findItem(R.id.action_spellcheck)?.isChecked = textController.editor.spellCheck
+        menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
         menu.findItem(R.id.action_dark_pages)?.let {
             // Only matters while the app is dark.
             it.isVisible = ThemeSettings.isNight(this)
@@ -540,6 +555,15 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_page_color -> showPaperColorDialog()
+            R.id.action_header_footer -> showHeaderFooterDialog()
+            R.id.action_shortcuts -> requestShowKeyboardShortcuts()
+            R.id.action_spellcheck -> {
+                val on = !textController.editor.spellCheck
+                textController.editor.spellCheck = on
+                prefs.edit().putBoolean(KEY_SPELLCHECK, on).apply()
+                Snackbar.make(canvasView, if (on) R.string.spellcheck_on else R.string.spellcheck_off, Snackbar.LENGTH_LONG).show()
+                invalidateOptionsMenu()
+            }
             R.id.action_paste -> paste()
             R.id.action_theme -> { textController.finish(); ThemeSettings.showDialog(this) }
             R.id.action_dark_pages -> {
@@ -607,6 +631,16 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         invalidateOptionsMenu()
     }
 
+    private fun showHeaderFooterDialog() {
+        val d = doc ?: return
+        textController.finish()
+        HeaderFooterDialog.show(this, d) { header ->
+            d.pageHeader = header
+            canvasView.invalidateBase()
+            onDocumentChanged()
+        }
+    }
+
     private fun setBackgroundStyle(bg: PageBackground) {
         val d = doc ?: return
         d.background = bg
@@ -672,6 +706,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 d.title = input.text.toString().trim()
                 updateTitle()
+                // The Cornell topic / page header falls back to the title.
+                canvasView.invalidateBase()
                 onDocumentChanged()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -738,7 +774,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     /** Shown for a selected object, and with the Select tool when there is something to paste. */
     private fun refreshObjectBar(tool: Tool) {
         val selected = canvasView.hasObjectSelection
-        val canPaste = ObjectClip.current != null
+        // Text from other apps is pasted with Ctrl+V or the menu; the bar offers objects and pictures.
+        val canPaste = ObjectClip.current != null || clipboardHasImage()
         objectBar.isVisible = selected || (tool == Tool.SELECT && canPaste && !textController.isEditing)
         for (id in intArrayOf(R.id.object_copy, R.id.object_duplicate, R.id.object_front, R.id.object_back)) {
             findViewById<View>(id).isVisible = selected
@@ -746,38 +783,127 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         findViewById<View>(R.id.object_paste).isVisible = canPaste
     }
 
-    private fun copySelection() {
-        val clip = canvasView.copySelection() ?: return
-        val d = doc ?: return
-        val img = clip.obj as? ImageItem
-        if (img == null) {
-            onCopied(clip)
+    /**
+     * Copy (or cut) the selected object, or the handwriting chosen with the lasso. It goes on
+     * the app's clipboard, and on the system clipboard too: a text box as plain text, a picture
+     * as an image other apps can paste.
+     */
+    private fun copySelection(cut: Boolean = false) {
+        if (doc == null) return
+        if (!canvasView.hasObjectSelection && canvasView.hasLassoSelection) {
+            val clip = canvasView.copyLassoSelection() ?: return
+            onCopied(clip, cut)
+            if (cut) canvasView.deleteLassoSelection()
             return
         }
+        val clip = canvasView.copySelection() ?: return
+        val img = clip.obj as? ImageItem
+        if (img == null) {
+            onCopied(clip, cut, text = (clip.obj as? TextItem)?.text)
+            if (cut) canvasView.deleteSelection()
+            return
+        }
+        val d = doc ?: return
         // Keep a private copy of the picture's file so it can be pasted anywhere, later.
         lifecycleScope.launch {
             val file = withContext(repo.dispatcher) { repo.stashClipImage(d.id, img.fileName) }
             if (file == null) {
                 Snackbar.make(canvasView, R.string.paste_failed, Snackbar.LENGTH_SHORT).show()
             } else {
-                onCopied(clip.withImageFile(file))
+                onCopied(clip.withImageFile(file), cut, imageFile = file)
+                if (cut && canvasView.copySelection()?.obj?.id == img.id) canvasView.deleteSelection()
             }
         }
     }
 
-    private fun onCopied(clip: ObjectClip) {
+    private fun onCopied(clip: ObjectClip, cut: Boolean, text: String? = null, imageFile: java.io.File? = null) {
         ObjectClip.current = clip
-        Snackbar.make(canvasView, R.string.copied, Snackbar.LENGTH_SHORT).show()
+        val system = runCatching {
+            if (imageFile != null) {
+                val uri = FileProvider.getUriForFile(this, "$packageName.files", imageFile)
+                ClipData.newUri(contentResolver, ObjectClip.CLIP_LABEL, uri)
+            } else {
+                // Shapes and handwriting have no plain-text form; the label still marks the
+                // clipboard as ours, so Ctrl+V here pastes the real object.
+                ClipData.newPlainText(ObjectClip.CLIP_LABEL, text.orEmpty())
+            }
+        }.getOrNull()
+        if (system != null) runCatching { clipboard.setPrimaryClip(system) }
+        Snackbar.make(canvasView, if (cut) R.string.cut_done else R.string.copied, Snackbar.LENGTH_SHORT).show()
         refreshOptionsBar()
         invalidateOptionsMenu()
     }
 
+    private val clipboard: ClipboardManager by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        refreshOptionsBar()
+        invalidateOptionsMenu()
+    }
+
+    /** The clipboard's description when it holds something from another app. */
+    private fun foreignClip(): ClipDescription? = runCatching { clipboard.primaryClipDescription }.getOrNull()
+        ?.takeIf { it.label?.toString() != ObjectClip.CLIP_LABEL }
+
+    /** Is there a picture from another app to paste? */
+    private fun clipboardHasImage(): Boolean = foreignClip()?.hasMimeType("image/*") == true
+
+    /** Anything at all to paste (an object, ink, a picture or text)? */
+    private fun canPaste(): Boolean {
+        if (ObjectClip.current != null) return true
+        val d = foreignClip() ?: return false
+        return d.hasMimeType("image/*") || d.hasMimeType("text/*")
+    }
+
+    /**
+     * Paste: an object or ink copied in InkNotes, or a picture / text copied in another app
+     * (whichever was copied last).
+     */
     private fun paste() {
-        val clip = ObjectClip.current ?: return
         val d = doc ?: return
         textController.finish()
         canvasView.cancelCrop()
         leaveMoveOnlyMode()
+        val internal = ObjectClip.current
+        val foreign = foreignClip()
+        if (internal != null && foreign == null) {
+            pasteObject(internal, d)
+            return
+        }
+        val clip = runCatching { clipboard.primaryClip }.getOrNull()
+        if (clip == null || clip.itemCount == 0) {
+            if (internal != null) pasteObject(internal, d)
+            else Snackbar.make(canvasView, R.string.nothing_to_paste, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        val descImage = clip.description.hasMimeType("image/*")
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+            if (descImage || type?.startsWith("image/") == true) {
+                pasteImage(uri, d)
+                return
+            }
+        }
+        val text = (0 until clip.itemCount)
+            .mapNotNull { runCatching { clip.getItemAt(it).coerceToText(this)?.toString() }.getOrNull() }
+            .joinToString("\n").trim()
+        when {
+            text.isNotEmpty() -> {
+                val st = textController.defaultStyle
+                canvasView.addTextBox(text, st.size.toFloat(), st.color)
+            }
+            internal != null -> pasteObject(internal, d)
+            else -> Snackbar.make(canvasView, R.string.nothing_to_paste, Snackbar.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun pasteObject(clip: ObjectClip, d: NoteDocument) {
+        if (clip.isInk) {
+            // Pasted handwriting arrives lassoed, ready to move.
+            findViewById<MaterialButtonToggleGroup>(R.id.tool_group).check(R.id.tool_lasso)
+            canvasView.paste(clip)
+            return
+        }
         if (clip.obj !is ImageItem) {
             canvasView.paste(clip)
             return
@@ -788,6 +914,195 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             if (name == null) Snackbar.make(canvasView, R.string.paste_failed, Snackbar.LENGTH_SHORT).show()
             else canvasView.paste(clip, name)
         }
+    }
+
+    /** A picture copied in another app (the system lets us read it while the clip is current). */
+    private fun pasteImage(uri: Uri, d: NoteDocument) {
+        lifecycleScope.launch {
+            val imported = withContext(repo.dispatcher) { repo.importImage(d.id, uri) }
+            if (imported == null) {
+                Snackbar.make(canvasView, R.string.paste_failed, Snackbar.LENGTH_SHORT).show()
+                return@launch
+            }
+            bitmapCache.put(imported.fileName, imported.bitmap)
+            canvasView.addImage(imported.fileName, imported.bitmap.width, imported.bitmap.height)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Other apps may have put something on the clipboard while we were away.
+        if (hasFocus) {
+            refreshOptionsBar()
+            invalidateOptionsMenu()
+        }
+    }
+
+    // ------------------------------------------------------------------ keyboard
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && handleShortcut(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Keyboard shortcuts for a hardware keyboard. True when the key was used. */
+    private fun handleShortcut(e: KeyEvent): Boolean {
+        if (doc == null) return false
+        val ctrl = e.isCtrlPressed || e.isMetaPressed
+        val shift = e.isShiftPressed
+        val code = e.keyCode
+        val first = e.repeatCount == 0
+
+        if (textController.isEditing) {
+            if (code == KeyEvent.KEYCODE_ESCAPE) { textController.finish(); return true }
+            // Everything else without Ctrl is typing; Ctrl+C / X / V / A / Z belong to the text box.
+            return ctrl && first && formatShortcut(code, shift)
+        }
+
+        if (ctrl) {
+            if (formatShortcut(code, shift)) return true
+            return when (code) {
+                KeyEvent.KEYCODE_Z -> { if (shift) canvasView.redo() else canvasView.undo(); true }
+                KeyEvent.KEYCODE_Y -> { canvasView.redo(); true }
+                KeyEvent.KEYCODE_C -> first.also { if (it) copySelection() }
+                KeyEvent.KEYCODE_X -> first.also { if (it) copySelection(cut = true) }
+                KeyEvent.KEYCODE_V -> first.also { if (it) paste() }
+                KeyEvent.KEYCODE_D -> first.also {
+                    if (it) {
+                        if (canvasView.hasObjectSelection) canvasView.duplicateSelection()
+                        else canvasView.duplicateLassoSelection()
+                    }
+                }
+                KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_NUMPAD_ADD -> { canvasView.zoomBy(1.25f); true }
+                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> { canvasView.zoomBy(0.8f); true }
+                KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> { canvasView.resetView(); true }
+                KeyEvent.KEYCODE_RIGHT_BRACKET -> { canvasView.bringSelectionToFront(); true }
+                KeyEvent.KEYCODE_LEFT_BRACKET -> { canvasView.sendSelectionToBack(); true }
+                KeyEvent.KEYCODE_S -> first.also {
+                    if (it) {
+                        save()
+                        Snackbar.make(canvasView, R.string.saved, Snackbar.LENGTH_SHORT).show()
+                    }
+                }
+                KeyEvent.KEYCODE_P -> first.also { if (it) { canvasView.cancelCrop(); startPdfExport() } }
+                else -> false
+            }
+        }
+        if (e.isAltPressed) return false
+
+        when (code) {
+            KeyEvent.KEYCODE_ESCAPE -> return when {
+                canvasView.isCropping -> { canvasView.cancelCrop(); true }
+                canvasView.hasLassoSelection -> { canvasView.clearLassoSelection(); true }
+                else -> canvasView.clearObjectSelection()
+            }
+            KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> return when {
+                canvasView.hasObjectSelection -> { canvasView.deleteSelection(); true }
+                canvasView.hasLassoSelection -> { canvasView.deleteLassoSelection(); true }
+                else -> false
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                // Nudge the selection (Shift: further). Without one, arrows move focus as usual.
+                val step = if (shift) 10f else 1f
+                val dx = when (code) { KeyEvent.KEYCODE_DPAD_LEFT -> -step; KeyEvent.KEYCODE_DPAD_RIGHT -> step; else -> 0f }
+                val dy = when (code) { KeyEvent.KEYCODE_DPAD_UP -> -step; KeyEvent.KEYCODE_DPAD_DOWN -> step; else -> 0f }
+                return canvasView.nudgeSelection(dx, dy)
+            }
+            KeyEvent.KEYCODE_PAGE_UP -> { canvasView.scrollByScreens(0f, -0.85f); return true }
+            KeyEvent.KEYCODE_PAGE_DOWN -> { canvasView.scrollByScreens(0f, 0.85f); return true }
+        }
+        // Single keys pick a tool.
+        if (shift || !first) return false
+        val toolId = when (code) {
+            KeyEvent.KEYCODE_V -> R.id.tool_select
+            KeyEvent.KEYCODE_P -> R.id.tool_pen
+            KeyEvent.KEYCODE_H -> R.id.tool_highlighter
+            KeyEvent.KEYCODE_E -> R.id.tool_eraser
+            KeyEvent.KEYCODE_L -> R.id.tool_lasso
+            KeyEvent.KEYCODE_T -> R.id.tool_text
+            KeyEvent.KEYCODE_M -> R.id.tool_pan
+            else -> return false
+        }
+        findViewById<MaterialButtonToggleGroup>(R.id.tool_group).check(toolId)
+        return true
+    }
+
+    /** Ctrl+B / I / U, Ctrl+Shift+8 / 9 (lists), Ctrl+Shift+L / E / R / J (alignment), Ctrl+Shift+. / , (size). */
+    private fun formatShortcut(code: Int, shift: Boolean): Boolean {
+        val t = textController
+        if (!shift) return when (code) {
+            KeyEvent.KEYCODE_B -> t.toggleBold()
+            KeyEvent.KEYCODE_I -> t.toggleItalic()
+            KeyEvent.KEYCODE_U -> t.toggleUnderline()
+            else -> false
+        }
+        return when (code) {
+            KeyEvent.KEYCODE_8 -> t.toggleList(checklist = false)
+            KeyEvent.KEYCODE_9 -> t.toggleList(checklist = true)
+            KeyEvent.KEYCODE_L -> t.alignFromKeyboard(TextAlign.LEFT)
+            KeyEvent.KEYCODE_E -> t.alignFromKeyboard(TextAlign.CENTER)
+            KeyEvent.KEYCODE_R -> t.alignFromKeyboard(TextAlign.RIGHT)
+            KeyEvent.KEYCODE_J -> t.alignFromKeyboard(TextAlign.JUSTIFY)
+            KeyEvent.KEYCODE_PERIOD -> t.stepSize(up = true)
+            KeyEvent.KEYCODE_COMMA -> t.stepSize(up = false)
+            else -> false
+        }
+    }
+
+    /** The list shown by the system's keyboard-shortcut helper (Meta + /). */
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int,
+    ) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        val c = KeyEvent.META_CTRL_ON
+        val cs = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+        fun k(label: Int, key: Int, meta: Int = 0) = KeyboardShortcutInfo(getString(label), key, meta)
+        data += KeyboardShortcutGroup(getString(R.string.shortcuts_edit), listOf(
+            k(R.string.undo, KeyEvent.KEYCODE_Z, c),
+            k(R.string.redo, KeyEvent.KEYCODE_Y, c),
+            k(R.string.copy, KeyEvent.KEYCODE_C, c),
+            k(R.string.cut, KeyEvent.KEYCODE_X, c),
+            k(R.string.paste, KeyEvent.KEYCODE_V, c),
+            k(R.string.duplicate, KeyEvent.KEYCODE_D, c),
+            k(R.string.delete, KeyEvent.KEYCODE_DEL),
+            k(R.string.bring_to_front, KeyEvent.KEYCODE_RIGHT_BRACKET, c),
+            k(R.string.send_to_back, KeyEvent.KEYCODE_LEFT_BRACKET, c),
+            k(R.string.shortcut_save, KeyEvent.KEYCODE_S, c),
+            k(R.string.export_pdf, KeyEvent.KEYCODE_P, c),
+        ))
+        data += KeyboardShortcutGroup(getString(R.string.shortcuts_text), listOf(
+            k(R.string.bold, KeyEvent.KEYCODE_B, c),
+            k(R.string.italic, KeyEvent.KEYCODE_I, c),
+            k(R.string.underline, KeyEvent.KEYCODE_U, c),
+            k(R.string.bullet_list, KeyEvent.KEYCODE_8, cs),
+            k(R.string.checklist, KeyEvent.KEYCODE_9, cs),
+            k(R.string.align_left, KeyEvent.KEYCODE_L, cs),
+            k(R.string.align_center, KeyEvent.KEYCODE_E, cs),
+            k(R.string.align_right, KeyEvent.KEYCODE_R, cs),
+            k(R.string.align_justify, KeyEvent.KEYCODE_J, cs),
+            k(R.string.shortcut_bigger, KeyEvent.KEYCODE_PERIOD, cs),
+            k(R.string.shortcut_smaller, KeyEvent.KEYCODE_COMMA, cs),
+            k(R.string.shortcut_done, KeyEvent.KEYCODE_ESCAPE),
+        ))
+        data += KeyboardShortcutGroup(getString(R.string.shortcuts_view), listOf(
+            k(R.string.shortcut_zoom_in, KeyEvent.KEYCODE_EQUALS, c),
+            k(R.string.shortcut_zoom_out, KeyEvent.KEYCODE_MINUS, c),
+            k(R.string.reset_view, KeyEvent.KEYCODE_0, c),
+            k(R.string.shortcut_page_down, KeyEvent.KEYCODE_PAGE_DOWN),
+            k(R.string.shortcut_page_up, KeyEvent.KEYCODE_PAGE_UP),
+            k(R.string.shortcut_nudge, KeyEvent.KEYCODE_DPAD_RIGHT),
+            k(R.string.shortcut_deselect, KeyEvent.KEYCODE_ESCAPE),
+        ))
+        data += KeyboardShortcutGroup(getString(R.string.shortcuts_tools), listOf(
+            k(R.string.tool_select, KeyEvent.KEYCODE_V),
+            k(R.string.tool_pen, KeyEvent.KEYCODE_P),
+            k(R.string.tool_highlighter, KeyEvent.KEYCODE_H),
+            k(R.string.tool_eraser, KeyEvent.KEYCODE_E),
+            k(R.string.tool_lasso, KeyEvent.KEYCODE_L),
+            k(R.string.tool_text, KeyEvent.KEYCODE_T),
+            k(R.string.tool_pan, KeyEvent.KEYCODE_M),
+        ))
     }
 
     // ------------------------------------------------------------------ eraser, lasso, dark pages
@@ -826,6 +1141,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             prefs.edit().putBoolean(KEY_PARTIAL_ERASER, partial).apply()
         }
         lassoHint = findViewById(R.id.lasso_hint)
+        lassoCopy = findViewById(R.id.lasso_copy)
+        lassoCopy.setOnClickListener { copySelection() }
         lassoDuplicate = findViewById(R.id.lasso_duplicate)
         lassoDelete = findViewById(R.id.lasso_delete)
         lassoDuplicate.setOnClickListener { canvasView.duplicateLassoSelection() }
@@ -952,6 +1269,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        clipboard.removePrimaryClipChangedListener(clipListener)
         if (isFinishing) {
             doc?.let { d ->
                 val copy = d.snapshotCopy()
@@ -1032,6 +1350,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     companion object {
         const val EXTRA_NOTE_ID = "note_id"
         private const val KEY_STYLUS_ONLY = "stylus_only"
+        private const val KEY_SPELLCHECK = "spellcheck"
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
         private const val KEY_DEFAULT_LAYOUT = "default_layout"
