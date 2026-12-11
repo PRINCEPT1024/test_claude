@@ -100,6 +100,24 @@ class MainActivity : AppCompatActivity() {
                 snack(getString(R.string.auto_backup_on_msg, displayName(uri)))
             }
         }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** The focus timer and review reminder notify; Android 13+ asks first. */
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun showToday() =
+        TodayDialog.show(this, repo, ::askNotifications) { id -> startActivity(EditorActivity.intent(this, id)) }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_TODAY, false)) showToday()
+    }
+
     private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) confirmRestore(uri)
     }
@@ -149,6 +167,7 @@ class MainActivity : AppCompatActivity() {
 
         fab.setOnClickListener { newNote() }
         onBackPressedDispatcher.addCallback(this, upCallback)
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_TODAY, false)) showToday()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -805,6 +824,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_import_pdf -> showImportDialog()
             R.id.action_ask -> StudyDialogs.ask(this, StudyTools(this, repo)) { id -> startActivity(EditorActivity.intent(this, id)) }
             R.id.action_review -> reviewDueCards()
+            R.id.action_today -> showToday()
             R.id.action_ai_key -> StudyDialogs.apiKey(this)
             R.id.action_backup -> createBackup.launch(backupFileName())
             R.id.action_auto_backup -> showAutoBackupDialog()
@@ -902,6 +922,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        /** Open the "Today" panel (from the review reminder). */
+        const val EXTRA_OPEN_TODAY = "open_today"
         private const val STATE_MODE = "mode"
         private const val STATE_FOLDER = "folder"
         private const val STATE_TAG = "tag"

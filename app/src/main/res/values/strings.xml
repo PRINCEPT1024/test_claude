@@ -419,4 +419,50 @@
     <string name="transcribe_downloading">The speech model for your language is downloading. Try again in a few minutes.</string>
     <string name="transcribe_language">Your language isn\'t available for on-device speech recognition on this phone.</string>
     <string name="transcribe_failed">Couldn\'t transcribe this recording.</string>
+
+    <!-- Focus mode and review today -->
+    <string name="focus_mode">Focus mode</string>
+    <string name="focus_exit">Leave focus mode</string>
+    <string name="focus_title">Focus timer</string>
+    <string name="focus_channel_timer">Focus timer</string>
+    <string name="focus_channel_alert">Focus timer alerts</string>
+    <string name="focus_phase_focus">Focus</string>
+    <string name="focus_phase_short">Short break</string>
+    <string name="focus_phase_long">Long break</string>
+    <string name="focus_phase_idle">Ready to focus</string>
+    <string name="focus_pill">%1$s · %2$s</string>
+    <string name="focus_paused_left">Paused · %s left</string>
+    <string name="focus_today">Focus sessions today: %d</string>
+    <string name="focus_start">Start focus</string>
+    <string name="focus_pause">Pause</string>
+    <string name="focus_resume">Resume</string>
+    <string name="focus_stop">Stop</string>
+    <string name="focus_skip">Skip</string>
+    <string name="focus_skip_break">Skip break</string>
+    <string name="focus_plan">%1$d / %2$d min</string>
+    <string name="focus_done_title">Focus session done</string>
+    <string name="focus_done_text">Nice work. Take a %d-minute break.</string>
+    <string name="focus_break_over_title">Break\'s over</string>
+    <string name="focus_break_over_text">Ready for the next focus session?</string>
+    <string name="today_title">Today</string>
+    <string name="today_channel">Daily review reminder</string>
+    <string name="today_reminder_title">Time to review</string>
+    <string name="today_cards_title">Flashcards</string>
+    <string name="today_cards_none">Nothing due today.</string>
+    <string name="today_notes_title">Look again</string>
+    <string name="today_notes_none">No notes to look at again today.</string>
+    <string name="today_notes_info">Re-reading a few days after writing helps it stick:</string>
+    <string name="today_remind">Remind me at 5 pm when there\'s something to review</string>
+    <plurals name="today_cards">
+        <item quantity="one">%d flashcard due</item>
+        <item quantity="other">%d flashcards due</item>
+    </plurals>
+    <plurals name="today_notes">
+        <item quantity="one">%d note to look at again</item>
+        <item quantity="other">%d notes to look at again</item>
+    </plurals>
+    <plurals name="today_note_line">
+        <item quantity="one">%1$s — written yesterday</item>
+        <item quantity="other">%1$s — written %2$d days ago</item>
+    </plurals>
 </resources>

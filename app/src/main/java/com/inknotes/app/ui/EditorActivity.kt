@@ -235,6 +235,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
         canvasView.listener = this
+        focusPill = FocusPill(this, findViewById(R.id.canvas_container), listOf(noteInfo), ::askNotifications)
         audio = AudioController(
             this, repo, canvasView, { doc },
             onChanged = { onDocumentChanged() },
@@ -578,6 +579,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
         menu.findItem(R.id.action_spellcheck)?.isChecked = textController.editor.spellCheck
         menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
+        menu.findItem(R.id.action_focus)?.setTitle(if (::focusPill.isInitialized && focusPill.isOn) R.string.focus_exit else R.string.focus_mode)
         menu.findItem(R.id.study_cornell)?.isVisible = doc?.background == PageBackground.CORNELL
         menu.findItem(R.id.study_review)?.let {
             it.isVisible = noteCardCount > 0
@@ -631,6 +633,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.study_quiz -> startQuiz()
             R.id.study_lecture -> summariseLecture()
             R.id.study_key -> StudyDialogs.apiKey(this)
+            R.id.action_focus -> { textController.finish(); focusPill.toggle(); invalidateOptionsMenu() }
             R.id.action_header_footer -> showHeaderFooterDialog()
             R.id.action_shortcuts -> requestShowKeyboardShortcuts()
             R.id.action_spellcheck -> {
@@ -695,6 +698,19 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onLayoutChanged(layout: PageLayout) {
         invalidateOptionsMenu()
+    }
+
+    // ------------------------------------------------------------------ focus mode
+
+    private lateinit var focusPill: FocusPill
+
+    private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     // ------------------------------------------------------------------ study tools (Claude)

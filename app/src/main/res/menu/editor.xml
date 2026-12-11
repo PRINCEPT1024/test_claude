@@ -21,6 +21,12 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_focus"
+        android:icon="@drawable/ic_timer"
+        android:title="@string/focus_mode"
+        app:showAsAction="ifRoom" />
+
+    <item
         android:id="@+id/action_study"
         android:icon="@drawable/ic_school"
         android:title="@string/study"
