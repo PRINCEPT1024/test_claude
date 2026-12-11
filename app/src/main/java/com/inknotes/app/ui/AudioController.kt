@@ -20,11 +20,13 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
 import com.inknotes.app.audio.RecordingService
+import com.inknotes.app.audio.Transcriber
 import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.AudioSync
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.Recording
+import com.inknotes.app.model.Transcript
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -70,6 +72,14 @@ class AudioController(
     private val permission = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         if (result[Manifest.permission.RECORD_AUDIO] == true) startRecording()
         else snack(activity.getString(R.string.rec_permission_needed))
+    }
+
+    /** Runs once the microphone permission (needed by the speech recogniser) is granted. */
+    private var afterMicPermission: (() -> Unit)? = null
+    private val micPermission = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val next = afterMicPermission
+        afterMicPermission = null
+        if (granted) next?.invoke() else snack(activity.getString(R.string.rec_permission_needed))
     }
 
     /** True while this note is being recorded. */
@@ -355,12 +365,111 @@ class AudioController(
     }
 
     private fun recordingMenu(r: Recording, title: String) {
+        val transcriptItem = activity.getString(if (r.transcript.isEmpty()) R.string.transcribe else R.string.transcript_show)
         MaterialAlertDialogBuilder(activity)
             .setTitle(title)
-            .setItems(arrayOf(activity.getString(R.string.audio_play), activity.getString(R.string.delete))) { _, which ->
-                if (which == 0) play(r) else confirmDelete(r)
+            .setItems(arrayOf(activity.getString(R.string.audio_play), transcriptItem, activity.getString(R.string.delete))) { _, which ->
+                when (which) {
+                    0 -> play(r)
+                    1 -> if (r.transcript.isEmpty()) transcribe(listOf(r)) { done -> done.firstOrNull()?.let { showTranscript(it, title) } }
+                    else showTranscript(r, title)
+                    else -> confirmDelete(r)
+                }
             }
             .show()
+    }
+
+    // ------------------------------------------------------------------ transcripts
+
+    private fun showTranscript(r: Recording, title: String) {
+        val text = Transcript.timed(r.transcript).ifBlank { activity.getString(R.string.transcript_empty) }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(title)
+            .setMessage(text)
+            .setPositiveButton(R.string.audio_play) { _, _ -> play(r) }
+            .setNeutralButton(R.string.copy) { _, _ ->
+                val cm = activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                runCatching { cm.setPrimaryClip(android.content.ClipData.newPlainText(title, Transcript.plain(r.transcript))) }
+            }
+            .setNegativeButton(R.string.cards_close, null)
+            .show()
+            .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+    }
+
+    /** Recordings of this note that have not been transcribed yet. */
+    fun untranscribed(): List<Recording> {
+        val d = doc() ?: return emptyList()
+        val active = RecordingService.state.value?.recordingId
+        return d.recordings.filter { it.transcript.isEmpty() && it.id != active && it.durationMs > 0 }
+    }
+
+    /**
+     * Turn [recs] into text with on-device speech recognition, one after another, with a progress
+     * dialog. Saves each transcript as it finishes; [onDone] gets the updated recordings (it is
+     * not called if the student cancels or this phone can't transcribe).
+     */
+    fun transcribe(recs: List<Recording>, onDone: (List<Recording>) -> Unit) {
+        if (recs.isEmpty()) { onDone(emptyList()); return }
+        if (!Transcriber.isSupported(activity)) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(R.string.transcribe)
+                .setMessage(R.string.transcribe_unsupported)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            afterMicPermission = { transcribe(recs, onDone) }
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val d = doc() ?: return
+        val pad = (24 * activity.resources.displayMetrics.density).toInt()
+        val label = TextView(activity).apply { setText(R.string.transcribing) }
+        val progress = com.google.android.material.progressindicator.LinearProgressIndicator(activity).apply { max = 1000 }
+        val box = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad / 2)
+            addView(label)
+            addView(progress, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = pad / 2 })
+        }
+        var dialog: androidx.appcompat.app.AlertDialog? = null
+        val job = activity.lifecycleScope.launch {
+            val done = ArrayList<Recording>()
+            try {
+                for ((i, r) in recs.withIndex()) {
+                    label.text = activity.getString(R.string.transcribing_n, i + 1, recs.size)
+                    val file = repo.audioFile(d.id, r.fileName)
+                    val parts = Transcriber.transcribe(activity, file, r.durationMs, java.util.Locale.getDefault()) { p ->
+                        progress.setProgressCompat(((i + p) / recs.size * 1000).toInt(), true)
+                    }
+                    val updated = r.copy(transcript = parts)
+                    replace(r, updated)
+                    onChanged()
+                    done += updated
+                }
+                dialog?.dismiss()
+                onDone(done)
+            } catch (e: Transcriber.TranscribeException) {
+                dialog?.dismiss()
+                val msg = when (e.reason) {
+                    Transcriber.Reason.LANGUAGE_DOWNLOADING -> R.string.transcribe_downloading
+                    Transcriber.Reason.LANGUAGE_MISSING -> R.string.transcribe_language
+                    Transcriber.Reason.NO_PERMISSION -> R.string.rec_permission_needed
+                    Transcriber.Reason.UNSUPPORTED -> R.string.transcribe_unsupported
+                    Transcriber.Reason.FAILED -> R.string.transcribe_failed
+                }
+                MaterialAlertDialogBuilder(activity).setTitle(R.string.transcribe).setMessage(msg)
+                    .setPositiveButton(android.R.string.ok, null).show()
+            }
+        }
+        dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.transcribe)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> job.cancel() }
+            .setCancelable(false)
+            .show()
+        if (job.isCompleted) dialog.dismiss()
     }
 
     private fun confirmDelete(r: Recording) {

@@ -42,6 +42,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
+import com.inknotes.app.ai.StudyTools
+import com.inknotes.app.model.Srs
 import com.inknotes.app.data.AutoBackup
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.BackupArchive
@@ -801,12 +803,27 @@ class MainActivity : AppCompatActivity() {
                 showFolderDialog(null, parent)
             }
             R.id.action_import_pdf -> showImportDialog()
+            R.id.action_ask -> StudyDialogs.ask(this, StudyTools(this, repo)) { id -> startActivity(EditorActivity.intent(this, id)) }
+            R.id.action_review -> reviewDueCards()
+            R.id.action_ai_key -> StudyDialogs.apiKey(this)
             R.id.action_backup -> createBackup.launch(backupFileName())
             R.id.action_auto_backup -> showAutoBackupDialog()
             R.id.action_restore -> openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    /** Every flashcard due today, from all notes. */
+    private fun reviewDueCards() {
+        lifecycleScope.launch {
+            val due = withContext(repo.dispatcher) {
+                val existing = repo.listNotes().map { it.id }.toSet()
+                if (repo.deck().all.any { it.noteId !in existing }) repo.updateDeck { it.prune(existing) }
+                Srs.dueToday(repo.deck().all, System.currentTimeMillis())
+            }
+            StudyDialogs.review(this@MainActivity, repo, due, getString(R.string.cards_due_title))
+        }
     }
 
     // ------------------------------------------------------------------ adapter

@@ -139,6 +139,8 @@ data class Recording(
     val fileName: String,
     val startedAt: Long,
     val durationMs: Long,
+    /** What was said, from speech recognition (empty until transcribed). */
+    val transcript: List<TranscriptPart> = emptyList(),
 )
 
 /**

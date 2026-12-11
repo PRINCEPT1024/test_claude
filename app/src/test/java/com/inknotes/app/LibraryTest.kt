@@ -143,6 +143,13 @@ class LibraryTest {
             val fresh = File(tmp, "fresh")
             val r2 = BackupArchive.restore(ByteArrayInputStream(out.toByteArray()), fresh, File(tmp, "staging"))
             assertEquals(2, r2.added)
+            assertEquals(null, r2.studyJson)
+
+            // Flashcards travel with the backup when there are any.
+            val withCards = ByteArrayOutputStream()
+            BackupArchive.write(src, lib().toJson(), withCards, studyJson = "{\"cards\":[]}")
+            val r3 = BackupArchive.restore(ByteArrayInputStream(withCards.toByteArray()), File(tmp, "fresh2"), File(tmp, "staging"))
+            assertEquals("{\"cards\":[]}", r3.studyJson)
         } finally {
             tmp.deleteRecursively()
         }

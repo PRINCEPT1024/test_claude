@@ -30,7 +30,9 @@ object NoteSerializer {
         if (doc.recordings.isNotEmpty()) {
             val recs = JSONArray()
             for (r in doc.recordings) {
-                recs.put(JSONObject().put("id", r.id).put("file", r.fileName).put("start", r.startedAt).put("dur", r.durationMs))
+                val o = JSONObject().put("id", r.id).put("file", r.fileName).put("start", r.startedAt).put("dur", r.durationMs)
+                if (r.transcript.isNotEmpty()) o.put("transcript", Transcript.toJson(r.transcript))
+                recs.put(o)
             }
             root.put("recordings", recs)
         }
@@ -145,7 +147,10 @@ object NoteSerializer {
                 val o = arr.optJSONObject(i) ?: continue
                 val file = o.optString("file", "")
                 if (file.isEmpty() || file.contains('/')) continue
-                doc.recordings += Recording(o.optString("id", file), file, o.optLong("start"), o.optLong("dur"))
+                doc.recordings += Recording(
+                    o.optString("id", file), file, o.optLong("start"), o.optLong("dur"),
+                    Transcript.fromJson(o.optJSONArray("transcript")),
+                )
             }
         }
         root.optJSONArray("images")?.let { arr ->

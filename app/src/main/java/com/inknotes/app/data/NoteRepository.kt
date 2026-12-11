@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.inknotes.app.model.BackupArchive
+import com.inknotes.app.model.CardDeck
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.Library
 import com.inknotes.app.model.NoteDocument
@@ -47,6 +48,8 @@ class NoteRepository private constructor(context: Context) {
     private val filesDir: File = context.filesDir
     private val root = File(context.filesDir, "notes").apply { mkdirs() }
     private val libraryFile = File(context.filesDir, "library.json")
+    private val deckFile = File(context.filesDir, "study.json")
+    @Volatile private var deckCache: CardDeck? = null
     private var libraryCache: Library? = null
     /** Copied pictures are kept here, so they can be pasted even after the original is gone. */
     private val clipDir = File(context.filesDir, "clipboard")
@@ -108,6 +111,23 @@ class NoteRepository private constructor(context: Context) {
     fun delete(id: String) {
         noteDir(id).deleteRecursively()
         updateLibrary { it.notes.remove(id) }
+        if (deck().forNote(id).isNotEmpty()) updateDeck { it.removeNote(id) }
+    }
+
+    // ------------------------------------------------------------------ flashcards
+
+    /** Every flashcard (call on [dispatcher]). */
+    fun deck(): CardDeck = deckCache ?: run {
+        val d = if (deckFile.exists()) CardDeck.fromJson(deckFile.readText()) else CardDeck()
+        deckCache = d
+        d
+    }
+
+    /** Change the flashcards and save them (call on [dispatcher]). */
+    fun updateDeck(change: (CardDeck) -> Unit) {
+        val d = deck()
+        change(d)
+        writeAtomically(deckFile, d.toJson())
     }
 
     // ------------------------------------------------------------------ library
@@ -131,11 +151,13 @@ class NoteRepository private constructor(context: Context) {
     // ------------------------------------------------------------------ backup
 
     /** Write a backup of every note and the library to [out]; returns the number of notes. */
-    fun writeBackup(out: OutputStream): Int = BackupArchive.write(root, library().toJson(), out)
+    fun writeBackup(out: OutputStream): Int =
+        BackupArchive.write(root, library().toJson(), out, studyJson = if (deck().size > 0) deck().toJson() else null)
 
     /** Most recent change to any note or to the library (to skip backups with nothing new). */
     fun lastChangeTime(): Long {
         var t = if (libraryFile.exists()) libraryFile.lastModified() else 0L
+        if (deckFile.exists()) t = max(t, deckFile.lastModified())
         root.listFiles { f -> f.isDirectory }?.forEach { d ->
             val m = File(d, "meta.json")
             if (m.exists()) t = max(t, m.lastModified())
@@ -147,6 +169,7 @@ class NoteRepository private constructor(context: Context) {
     fun restoreBackup(input: InputStream): BackupArchive.Result {
         val r = BackupArchive.restore(input, root, File(filesDir, "restore-tmp"))
         r.libraryJson?.let { json -> updateLibrary { it.mergeFrom(Library.fromJson(json)) } }
+        r.studyJson?.let { json -> updateDeck { it.mergeFrom(CardDeck.fromJson(json)) } }
         return r
     }
 

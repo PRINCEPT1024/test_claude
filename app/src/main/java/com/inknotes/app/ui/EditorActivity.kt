@@ -31,6 +31,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import android.graphics.RectF
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -50,6 +51,17 @@ import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
+import com.inknotes.app.ai.ClaudeClient
+import com.inknotes.app.ai.StudyTools
+import com.inknotes.app.audio.Transcriber
+import com.inknotes.app.model.CornellBlock
+import com.inknotes.app.model.CornellFill
+import com.inknotes.app.model.CornellPage
+import com.inknotes.app.model.CornellSheet
+import com.inknotes.app.model.Srs
+import com.inknotes.app.model.StudyAi
+import com.inknotes.app.model.TextRegion
+import com.inknotes.app.model.Transcript
 import com.inknotes.app.text.AutoCorrector
 import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.ImageItem
@@ -274,6 +286,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             canvasView.document = d
             updateTitle()
             invalidateOptionsMenu()
+            refreshCardCount()
         }
     }
 
@@ -564,6 +577,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
         menu.findItem(R.id.action_spellcheck)?.isChecked = textController.editor.spellCheck
         menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
+        menu.findItem(R.id.study_cornell)?.isVisible = doc?.background == PageBackground.CORNELL
+        menu.findItem(R.id.study_review)?.let {
+            it.isVisible = noteCardCount > 0
+            it.title = getString(R.string.study_review_cards, noteCardCount)
+        }
+        menu.findItem(R.id.study_lecture)?.setTitle(if (doc?.recordings?.isNotEmpty() == true) R.string.study_lecture else R.string.study_summary)
         menu.findItem(R.id.action_dark_pages)?.let {
             // Only matters while the app is dark.
             it.isVisible = ThemeSettings.isNight(this)
@@ -604,6 +623,13 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_page_color -> showPaperColorDialog()
             R.id.action_record -> { textController.finish(); audio.toggleRecording() }
             R.id.action_recordings -> { textController.finish(); audio.showRecordings() }
+            R.id.action_study -> { textController.finish(); canvasView.cancelCrop(); refreshCardCount() }
+            R.id.study_cornell -> fillCornell()
+            R.id.study_cards -> makeFlashcards()
+            R.id.study_review -> reviewFlashcards()
+            R.id.study_quiz -> startQuiz()
+            R.id.study_lecture -> summariseLecture()
+            R.id.study_key -> StudyDialogs.apiKey(this)
             R.id.action_header_footer -> showHeaderFooterDialog()
             R.id.action_shortcuts -> requestShowKeyboardShortcuts()
             R.id.action_spellcheck -> {
@@ -668,6 +694,186 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onLayoutChanged(layout: PageLayout) {
         invalidateOptionsMenu()
+    }
+
+    // ------------------------------------------------------------------ study tools (Claude)
+
+    private val study by lazy { StudyTools(this, repo) }
+
+    /** Flashcards made from this note (for the Study menu). */
+    private var noteCardCount = 0
+
+    private fun refreshCardCount() {
+        val id = doc?.id ?: return
+        lifecycleScope.launch {
+            val n = withContext(repo.dispatcher) { repo.deck().forNote(id).size }
+            if (n != noteCardCount) { noteCardCount = n; invalidateOptionsMenu() }
+        }
+    }
+
+    /** The note as it is now, for reading on another thread; null (with a message) if it's empty. */
+    private fun studySnapshot(): NoteDocument? {
+        val d = doc ?: return null
+        textController.finish()
+        if (!study.hasContent(d)) {
+            Snackbar.make(canvasView, R.string.study_empty, Snackbar.LENGTH_LONG).show()
+            return null
+        }
+        return d.snapshotCopy()
+    }
+
+    private fun makeFlashcards() {
+        val snap = studySnapshot() ?: return
+        StudyDialogs.runAi(this, R.string.ai_making_cards, { study.makeCards(snap) }) { added ->
+            refreshCardCount()
+            val bar = Snackbar.make(canvasView, resources.getQuantityString(R.plurals.cards_added, added, added), Snackbar.LENGTH_LONG)
+            if (added > 0) bar.setAction(R.string.cards_review_now) { reviewFlashcards() }
+            bar.show()
+        }
+    }
+
+    /** Review this note's cards: the ones due, or (when none are due) all of them for practice. */
+    private fun reviewFlashcards() {
+        val d = doc ?: return
+        textController.finish()
+        lifecycleScope.launch {
+            val cards = withContext(repo.dispatcher) { repo.deck().forNote(d.id) }
+            val due = Srs.dueToday(cards, System.currentTimeMillis())
+            val session = due.ifEmpty { cards.sortedBy { it.due } }
+            StudyDialogs.review(this@EditorActivity, repo, session, d.title.ifBlank { getString(R.string.untitled) }) { refreshCardCount() }
+        }
+    }
+
+    private fun startQuiz() {
+        val snap = studySnapshot() ?: return
+        val title = snap.title.ifBlank { getString(R.string.untitled) }
+        StudyDialogs.runAi(this, R.string.ai_making_quiz, { study.quiz(snap) }) { questions ->
+            StudyDialogs.quiz(this, questions, getString(R.string.quiz_title, title)) { missed ->
+                lifecycleScope.launch {
+                    var added = 0
+                    withContext(repo.dispatcher) {
+                        repo.updateDeck { deck ->
+                            added = deck.addNew(snap.id, missed.map { q ->
+                                q.question to (q.options[q.answer] + if (q.explanation.isNotBlank()) "\n" + q.explanation else "")
+                            }, System.currentTimeMillis())
+                        }
+                    }
+                    refreshCardCount()
+                    Snackbar.make(canvasView, resources.getQuantityString(R.plurals.cards_added, added, added), Snackbar.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    /** Transcribe any recordings not yet transcribed (on-device), then summarise the lecture. */
+    private fun summariseLecture() {
+        if (studySnapshot() == null) return
+        val pending = audio.untranscribed()
+        if (pending.isNotEmpty() && Transcriber.isSupported(this)) audio.transcribe(pending) { summariseNow() }
+        else summariseNow()
+    }
+
+    private fun summariseNow() {
+        val snap = studySnapshot() ?: return
+        val transcript = snap.recordings.filter { it.transcript.isNotEmpty() }.joinToString("\n\n") { Transcript.timed(it.transcript) }
+        StudyDialogs.runAi(this, R.string.ai_summarising, { study.lecture(snap) }) { lecture ->
+            StudyDialogs.lecture(this, lecture, transcript) { text -> insertBelowContent(text) }
+        }
+    }
+
+    /** Put a text box under everything in the note (on the next sheet if this one is full). */
+    private fun insertBelowContent(text: String) {
+        val d = doc ?: return
+        val m = PageLayout.PAGE_MARGIN
+        val bounds = canvasView.contentBounds()
+        val size = RichText.DEFAULT_SIZE.toFloat()
+        val width = if (d.layout.isPaged) d.layout.width - 2 * m else maxOf(480f, minOf(NoteRenderer.MAX_TEXT_WIDTH, bounds?.width() ?: 0f))
+        val probe = TextItem("probe", 0f, 0f, width, text, textColorDefault(), size)
+        val h = canvasView.textHeight(probe)
+        val x = if (d.layout.isPaged) m else bounds?.left ?: 0f
+        var y = (bounds?.bottom ?: 0f) + 40f
+        if (d.layout.isPaged) {
+            val page = d.layout.pageIndexAt(y)
+            val pageTop = d.layout.pageTop(page)
+            if (y < pageTop + m) y = pageTop + m
+            if (y + h > pageTop + d.layout.height - m) y = d.layout.pageTop(page + 1) + m
+        }
+        canvasView.commitTextBox(null, x, y, width, text, emptyList(), size, textColorDefault())
+        Snackbar.make(canvasView, R.string.lecture_inserted, Snackbar.LENGTH_LONG).show()
+    }
+
+    /** Fill the cue column and summary box of each Cornell sheet that has notes but no cues yet. */
+    private fun fillCornell() {
+        val snap = studySnapshot() ?: return
+        StudyDialogs.runAi(this, R.string.ai_cornell_working, { cornellTexts(snap) }) { items ->
+            if (items.isEmpty()) {
+                Snackbar.make(canvasView, R.string.cornell_nothing, Snackbar.LENGTH_LONG).show()
+            } else {
+                canvasView.addTexts(items)
+                Snackbar.make(canvasView, R.string.cornell_done, Snackbar.LENGTH_LONG)
+                    .setAction(R.string.undo) { canvasView.undo() }.show()
+            }
+        }
+    }
+
+    private suspend fun cornellTexts(d: NoteDocument): List<TextItem> {
+        val bottom = canvasView.contentBounds()?.bottom ?: return emptyList()
+        // What is on the pages: typed text, pictures and shapes, and lines of handwriting.
+        val regions = ArrayList<TextRegion>()
+        for (t in d.texts) {
+            if (t.text.isBlank()) continue
+            regions += TextRegion(t.x, t.y, t.x + t.width, t.y + canvasView.textHeight(t), t.text)
+        }
+        for (img in d.images) regions += TextRegion(img.x, img.y, img.x + img.width, img.y + img.height, "[picture]")
+        for (sh in d.shapes) regions += TextRegion(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, "")
+        val lines = InkLines.group(HandwritingRecognizer.pageStrokes(d))
+        val canRead = HandwritingRecognizer.isReady()
+        for (line in lines) {
+            val text = if (canRead) HandwritingRecognizer.recognizeLine(line).orEmpty() else ""
+            regions += TextRegion(line.left, line.top, line.right, line.bottom, text)
+        }
+
+        data class Todo(val sheet: CornellSheet, val blocks: List<CornellBlock>, val cues: Boolean, val summary: Boolean)
+        val todo = CornellSheet.of(d.layout, bottom).mapNotNull { sheet ->
+            val blocks = CornellFill.blocks(sheet, regions)
+            val cues = !CornellFill.cuesUsed(sheet, regions)
+            val summary = !CornellFill.summaryUsed(sheet, regions)
+            if (blocks.isEmpty() || (!cues && !summary)) null else Todo(sheet, blocks, cues, summary)
+        }.take(MAX_CORNELL_SHEETS)
+        if (todo.isEmpty()) return emptyList()
+
+        val rects = todo.map { RectF(it.sheet.left, it.sheet.top, it.sheet.left + it.sheet.width, it.sheet.top + it.sheet.height) }
+        val images = withContext(Dispatchers.IO) { NoteShare(this@EditorActivity, repo).regionImages(d, rects) }
+        val parts = ArrayList<ClaudeClient.Part>()
+        val pages = todo.mapIndexed { i, t -> CornellPage(t.sheet.index + 1, i + 1, t.blocks) }
+        todo.forEachIndexed { i, t ->
+            parts += ClaudeClient.Part.Text("Image ${i + 1}: page ${t.sheet.index + 1}")
+            parts += ClaudeClient.Part.Jpeg(images[i])
+        }
+        parts += ClaudeClient.Part.Text(StudyAi.cornellPrompt(pages))
+        val fills = StudyAi.parseCornell(study.request(parts, StudyAi.cornellSchema))
+
+        val color = textColorDefault()
+        val out = ArrayList<TextItem>()
+        for (t in todo) {
+            val fill = fills.firstOrNull { it.page == t.sheet.index + 1 } ?: continue
+            val s = t.sheet
+            if (t.cues && fill.cues.isNotEmpty()) {
+                val w = s.cueRight - s.cueLeft - 12f
+                val measure = { text: String -> canvasView.textHeight(TextItem("m", 0f, 0f, w, text, color, CUE_SIZE)) }
+                for ((y, text) in CornellFill.placeCues(s, t.blocks, fill.cues, measure)) {
+                    out += TextItem(newId(), s.cueLeft + 4f, y, w, text, color, CUE_SIZE)
+                }
+            }
+            if (t.summary && fill.summary.isNotBlank()) {
+                val w = s.width - 2 * PageLayout.PAGE_MARGIN - 8f
+                val room = s.bottom - s.summaryTop - 12f
+                var size = CUE_SIZE
+                while (size > 12f && canvasView.textHeight(TextItem("m", 0f, 0f, w, fill.summary, color, size)) > room) size -= 2f
+                out += TextItem(newId(), s.left + PageLayout.PAGE_MARGIN + 4f, s.summaryTop + 8f, w, fill.summary, color, size)
+            }
+        }
+        return out
     }
 
     // ------------------------------------------------------------------ handwriting
@@ -1568,6 +1774,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     companion object {
         const val EXTRA_NOTE_ID = "note_id"
+        private const val CUE_SIZE = 16f
+        private const val MAX_CORNELL_SHEETS = 10
         private const val KEY_STYLUS_ONLY = "stylus_only"
         private const val KEY_SHAPE_SNAP = "shape_snap"
         private const val KEY_SPELLCHECK = "spellcheck"

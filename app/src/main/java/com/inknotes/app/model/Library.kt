@@ -259,9 +259,10 @@ object NoteSearch {
         return ""
     }
 
-    /** Words of a note that search looks at: its title and typed text. */
+    /** Words of a note that search looks at: typed text, [extra] (read handwriting) and lecture transcripts. */
     fun indexText(doc: NoteDocument, extra: String = ""): String = buildString {
         for (t in doc.texts) if (t.text.isNotBlank()) appendLine(t.text)
         if (extra.isNotBlank()) appendLine(extra)
+        for (r in doc.recordings) if (r.transcript.isNotEmpty()) appendLine(Transcript.plain(r.transcript))
     }.trim()
 }

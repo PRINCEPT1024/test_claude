@@ -21,6 +21,33 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_study"
+        android:icon="@drawable/ic_school"
+        android:title="@string/study"
+        app:showAsAction="ifRoom">
+        <menu>
+            <item
+                android:id="@+id/study_cornell"
+                android:title="@string/study_cornell" />
+            <item
+                android:id="@+id/study_cards"
+                android:title="@string/study_make_cards" />
+            <item
+                android:id="@+id/study_review"
+                android:title="@string/study_review" />
+            <item
+                android:id="@+id/study_quiz"
+                android:title="@string/study_quiz" />
+            <item
+                android:id="@+id/study_lecture"
+                android:title="@string/study_lecture" />
+            <item
+                android:id="@+id/study_key"
+                android:title="@string/ai_key_title" />
+        </menu>
+    </item>
+
+    <item
         android:id="@+id/action_recordings"
         android:icon="@drawable/ic_headphones"
         android:title="@string/recordings"

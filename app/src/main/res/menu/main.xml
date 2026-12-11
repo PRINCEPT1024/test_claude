@@ -16,6 +16,22 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_ask"
+        android:icon="@drawable/ic_ask"
+        android:title="@string/ai_ask_title"
+        app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_review"
+        android:title="@string/cards_review_all"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_ai_key"
+        android:title="@string/ai_key_title"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_import_pdf"
         android:title="@string/import_pdf"
         app:showAsAction="never" />

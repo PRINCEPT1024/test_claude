@@ -102,6 +102,76 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
         }
     }
 
+    /**
+     * Pictures of [doc] for Claude to read, as JPEGs about [width] pixels wide: its sheets, or on
+     * an infinite canvas the content cut into A4-shaped slices, top to bottom (at most [maxImages]).
+     */
+    fun studyImages(doc: NoteDocument, maxImages: Int, width: Int = STUDY_WIDTH): List<ByteArray> =
+        withSources(listOf(doc)) { sources ->
+            val src = sources[0]
+            val r = NoteRenderer().apply { pdfPages = src.pdfPages; pdfSync = true }
+            studyRects(r, doc).take(maxImages).map { jpeg(renderRect(r, src, it, width)) }
+        }
+
+    /** Pictures of the given areas of [doc] (page units), e.g. single Cornell sheets. */
+    fun regionImages(doc: NoteDocument, rects: List<RectF>, width: Int = STUDY_WIDTH): List<ByteArray> =
+        withSources(listOf(doc)) { sources ->
+            val src = sources[0]
+            val r = NoteRenderer().apply { pdfPages = src.pdfPages; pdfSync = true }
+            rects.map { jpeg(renderRect(r, src, it, width)) }
+        }
+
+    private fun studyRects(r: NoteRenderer, doc: NoteDocument): List<RectF> {
+        val layout = doc.layout
+        if (layout.isPaged) {
+            return (0 until r.contentPageCount(doc)).map { i ->
+                val top = layout.pageTop(i)
+                RectF(0f, top, layout.width, top + layout.height)
+            }
+        }
+        val area = r.contentBounds(doc) ?: return emptyList()
+        area.inset(-MARGIN, -MARGIN)
+        val sliceH = max(400f, area.width() * 1.414f)
+        val out = ArrayList<RectF>()
+        var top = area.top
+        while (top < area.bottom) {
+            out += RectF(area.left, top, area.right, min(area.bottom, top + sliceH))
+            top += sliceH
+        }
+        return out
+    }
+
+    private fun renderRect(r: NoteRenderer, src: PdfExporter.Source, rect: RectF, width: Int): Bitmap {
+        val doc = src.doc
+        val s = min(width / rect.width(), MAX_SCALE)
+        r.pdfScale = s
+        val bmp = Bitmap.createBitmap((rect.width() * s).toInt().coerceAtLeast(1), (rect.height() * s).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.scale(s, s)
+        c.translate(-rect.left, -rect.top)
+        c.clipRect(rect)
+        val layout = doc.layout
+        if (layout.isPaged) {
+            val i = layout.pageIndexAt(rect.top)
+            val top = layout.pageTop(i)
+            val sheet = RectF(0f, top, layout.width, top + layout.height)
+            r.drawPaper(c, doc.background, rect, doc.paperColor, sheet, doc, i)
+            r.drawPdfPage(c, doc, i, sheet)
+        } else {
+            r.drawPaper(c, doc.background, rect, doc.paperColor, doc = doc)
+        }
+        r.drawContent(c, doc, src.bitmaps)
+        r.drawFloatingLayer(c, doc, src.bitmaps)
+        return bmp
+    }
+
+    private fun jpeg(bmp: Bitmap): ByteArray {
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
     /** A share-sheet intent for [files] (from [build]). */
     fun intent(files: List<File>, format: Format, subject: String): Intent {
         val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.files", it) }
@@ -206,6 +276,8 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
         /** About 150 dpi on an A4 / Letter sheet. */
         private const val IMAGE_WIDTH = 1240
         private const val WEB_WIDTH = 1100
+        /** Wide enough for Claude to read handwriting, small enough to send quickly. */
+        private const val STUDY_WIDTH = 1000
         private const val MARGIN = 32f
         private const val MAX_SCALE = 2f
         private const val MAX_SIDE = 4096f

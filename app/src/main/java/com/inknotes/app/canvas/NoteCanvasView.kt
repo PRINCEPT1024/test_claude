@@ -410,6 +410,22 @@ class NoteCanvasView @JvmOverloads constructor(
 
     fun naturalTextWidth(t: TextItem): Float = renderer.naturalTextWidth(t)
 
+    /** Height of a text box as it would be drawn. */
+    fun textHeight(t: TextItem): Float = renderer.textHeight(t)
+
+    /** Where the note's content ends (page units), or null when it is empty. */
+    fun contentBounds(): RectF? = document?.let { renderer.contentBounds(it) }
+
+    /** Add several text boxes at once (one undo step), e.g. cues and a summary filled in for the student. */
+    fun addTexts(items: List<TextItem>) {
+        val d = document ?: return
+        if (items.isEmpty()) return
+        cancelGesture()
+        pushUndo()
+        d.texts += items
+        changed()
+    }
+
     /**
      * Replace the formatting of a whole text box (undoable). A box that fitted its text
      * exactly is refitted, so bigger or bolder text doesn't wrap onto a second line.

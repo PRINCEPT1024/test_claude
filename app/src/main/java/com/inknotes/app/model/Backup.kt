@@ -13,6 +13,7 @@ import java.util.zip.ZipOutputStream
  *
  *   inknotes-backup.json   marker + version
  *   library.json           notebooks, tags, favourites
+ *   study.json             flashcards and their review schedule (optional)
  *   notes/<id>/...         each note's folder as stored on the device
  *
  * Restoring adds notes that aren't on the device and replaces ones the backup has a newer
@@ -21,11 +22,12 @@ import java.util.zip.ZipOutputStream
 object BackupArchive {
     const val MARKER = "inknotes-backup.json"
     const val LIBRARY = "library.json"
+    const val STUDY = "study.json"
     private const val NOTES = "notes/"
     private const val VERSION = 1
 
     /** Write every note under [notesRoot] plus [libraryJson]. Returns the number of notes. */
-    fun write(notesRoot: File, libraryJson: String, out: OutputStream, now: Long = System.currentTimeMillis()): Int {
+    fun write(notesRoot: File, libraryJson: String, out: OutputStream, now: Long = System.currentTimeMillis(), studyJson: String? = null): Int {
         var count = 0
         ZipOutputStream(out.buffered()).use { zip ->
             zip.putNextEntry(ZipEntry(MARKER))
@@ -34,6 +36,11 @@ object BackupArchive {
             zip.putNextEntry(ZipEntry(LIBRARY))
             zip.write(libraryJson.toByteArray())
             zip.closeEntry()
+            if (studyJson != null) {
+                zip.putNextEntry(ZipEntry(STUDY))
+                zip.write(studyJson.toByteArray())
+                zip.closeEntry()
+            }
             val dirs = notesRoot.listFiles { f -> f.isDirectory }?.sortedBy { it.name }.orEmpty()
             for (dir in dirs) {
                 if (!File(dir, "note.json").isFile) continue
@@ -49,7 +56,7 @@ object BackupArchive {
         return count
     }
 
-    class Result(val added: Int, val updated: Int, val skipped: Int, val libraryJson: String?)
+    class Result(val added: Int, val updated: Int, val skipped: Int, val libraryJson: String?, val studyJson: String? = null)
 
     class NotABackupException : Exception("Not an InkNotes backup")
 
@@ -63,6 +70,7 @@ object BackupArchive {
         val stagingPath = staging.canonicalFile
         var marker = false
         var library: String? = null
+        var study: String? = null
         try {
             ZipInputStream(input.buffered()).use { zip ->
                 while (true) {
@@ -71,6 +79,7 @@ object BackupArchive {
                     when {
                         name == MARKER -> { marker = true; zip.readBytes() }
                         name == LIBRARY -> library = zip.readBytes().toString(Charsets.UTF_8)
+                        name == STUDY -> study = zip.readBytes().toString(Charsets.UTF_8)
                         name.startsWith(NOTES) && !e.isDirectory -> {
                             val target = safeTarget(stagingPath, name.removePrefix(NOTES)) ?: continue
                             target.parentFile?.mkdirs()
@@ -101,7 +110,7 @@ object BackupArchive {
                     else -> skipped++
                 }
             }
-            return Result(added, updated, skipped, library)
+            return Result(added, updated, skipped, library, study)
         } finally {
             staging.deleteRecursively()
         }
