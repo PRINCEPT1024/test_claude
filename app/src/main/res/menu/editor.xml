@@ -38,6 +38,12 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_shape_snap"
+        android:checkable="true"
+        android:title="@string/shape_snap"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_stylus_only"
         android:checkable="true"
         android:title="@string/stylus_only"

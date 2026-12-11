@@ -12,6 +12,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -32,6 +33,7 @@ import com.inknotes.app.model.PageObject
 import com.inknotes.app.model.ShapeItem
 import com.inknotes.app.model.ShapeKind
 import com.inknotes.app.model.ShapeStyle
+import com.inknotes.app.model.SmartInk
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextAlign
@@ -992,7 +994,10 @@ class NoteCanvasView @JvmOverloads constructor(
         canvas.translate(tx, ty)
         canvas.scale(scale, scale)
         renderer.drawFloatingLayer(canvas, d, bitmapProvider)
-        if (gesture == Gesture.DRAW && liveCount > 0) {
+        val snapped = snapFit
+        if (gesture == Gesture.DRAW && snapped != null) {
+            drawSnapPreview(canvas, snapped)
+        } else if (gesture == Gesture.DRAW && liveCount > 0) {
             // Shown smoothed exactly as it will be kept, so nothing jumps on lift.
             val t = liveTool()
             val pts = if (liveCount >= 3) InkStyle.smooth(livePoints.copyOf(liveCount * 3)) else livePoints
@@ -1406,6 +1411,8 @@ class NoteCanvasView @JvmOverloads constructor(
                     liveColor = penColor; liveWidth = penWidth
                 }
                 addLivePoint(px, py, pressureOf(ev, index, isStylus))
+                snapFit = null
+                watchHold(x, y)
                 invalidate()
             }
             else -> gesture = Gesture.PAN
@@ -1600,6 +1607,7 @@ class NoteCanvasView @JvmOverloads constructor(
                     )
                 }
                 addLivePoint(toPageX(x), toPageY(y), pressureOf(ev, idx, isStylus))
+                if (snapFit == null && hypot(x - holdX, y - holdY) > HOLD_SLOP_DP * density) watchHold(x, y)
                 invalidate()
             }
             Gesture.ERASE -> {
@@ -1841,6 +1849,8 @@ class NoteCanvasView @JvmOverloads constructor(
         ) {
             if (gestureModified) changed(rebuildBase = false)
         }
+        removeCallbacks(holdRunnable)
+        snapFit = null
         liveCount = 0
         endGesture()
     }
@@ -1887,6 +1897,21 @@ class NoteCanvasView @JvmOverloads constructor(
         // Smoothing takes the hand jitter out of the line (the ends stay put).
         val points = InkStyle.smooth(livePoints.copyOf(liveCount * 3))
         var stroke = Stroke(newId(), liveTool(), liveColor, liveWidth, points, audio = audioClock?.invoke())
+        val fit = snapFit
+        snapFit = null
+        removeCallbacks(holdRunnable)
+        if (fit != null) {
+            if (stroke.tool.isHighlighter) {
+                // Highlighter stays highlighter ink, just straight.
+                if (fit.kind == ShapeKind.LINE) stroke = SmartInk.straightened(stroke, fit)
+            } else {
+                pushUndo()
+                d.shapes += fit.toShape(newId(), styleForInk(liveColor, liveWidth), d.topZ())
+                liveCount = 0
+                changed()
+                return
+            }
+        }
         stroke = Geometry.anchorIfOnPinnedImage(stroke, d.images)
         pushUndo()
         d.strokes += stroke
@@ -1979,6 +2004,87 @@ class NoteCanvasView @JvmOverloads constructor(
             invalidateBase()
         } else invalidate()
         listener?.onLassoSelectionChanged(false)
+    }
+
+    // ------------------------------------------------------------------ smart ink
+
+    /** Draw a shape and hold the pen still for a moment: it snaps to a clean shape. */
+    var shapeSnap: Boolean = true
+
+    private var snapFit: SmartInk.Fit? = null
+    private var holdX = 0f
+    private var holdY = 0f
+    private val snapPainter = ShapePainter()
+    private val holdRunnable = Runnable { trySnap() }
+
+    private fun watchHold(x: Float, y: Float) {
+        holdX = x; holdY = y
+        removeCallbacks(holdRunnable)
+        if (shapeSnap) postDelayed(holdRunnable, HOLD_TO_SNAP_MS)
+    }
+
+    private fun trySnap() {
+        if (gesture != Gesture.DRAW || liveCount < 5 || snapFit != null) return
+        val fit = SmartInk.recognize(InkStyle.smooth(livePoints.copyOf(liveCount * 3))) ?: return
+        if (!SmartInk.worthSnapping(fit, liveWidth)) return
+        if (liveTool().isHighlighter && fit.kind != ShapeKind.LINE) return
+        snapFit = fit
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        invalidate()
+    }
+
+    private fun drawSnapPreview(canvas: Canvas, fit: SmartInk.Fit) {
+        val t = liveTool()
+        if (t.isHighlighter) {
+            val s = SmartInk.straightened(Stroke("preview", t, liveColor, liveWidth, floatArrayOf(0f, 0f, 0.5f)), fit)
+            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, s.points, s.pointCount)
+        } else {
+            snapPainter.draw(canvas, fit.toShape("preview", styleForInk(liveColor, liveWidth), 0), darkPages)
+        }
+    }
+
+    /** A shape drawn like the pen that drew it. */
+    private fun styleForInk(color: Int, width: Float) =
+        ShapeStyle(outlineColor = color or 0xFF000000.toInt(), outlineWidth = width.coerceIn(1f, 24f))
+
+    /**
+     * Turn the lassoed sketch into clean shapes, arrows and tables. Returns false when nothing
+     * in it looked like a shape.
+     */
+    fun tidyLassoDiagram(): Boolean {
+        val d = document ?: return false
+        val diagram = SmartInk.tidyDiagram(lassoPageStrokes())
+        if (diagram.shapes.isEmpty()) return false
+        cancelGesture()
+        pushUndo()
+        val byId = lassoStrokes.associateBy { it.id }
+        diagram.shapes.forEachIndexed { i, fit ->
+            val src = byId[diagram.sources[i]]?.page
+            val style = if (src != null) styleForInk(src.color, src.width) else ShapeStyle()
+            d.shapes += fit.toShape(newId(), style, d.topZ())
+        }
+        d.strokes.removeAll { it.id in diagram.replaced }
+        clearLassoSelection()
+        changed()
+        return true
+    }
+
+    /** Level, size and line up the lassoed handwriting. Returns false when it was already tidy. */
+    fun tidyLassoHandwriting(): Boolean {
+        val d = document ?: return false
+        val moved = SmartInk.tidyHandwriting(lassoPageStrokes()).associateBy { it.id }
+        if (moved.isEmpty()) return false
+        cancelGesture()
+        pushUndo()
+        for (i in d.strokes.indices) {
+            val s = d.strokes[i]
+            val m = moved[s.id] ?: continue
+            val img = s.anchorId?.let { d.image(it) }
+            d.strokes[i] = if (img != null) Geometry.anchorTo(m, img) else m
+        }
+        selectLasso(d, lassoIds)
+        changed()
+        return true
     }
 
     /** The lassoed ink in page coordinates (for recognition). */
@@ -2263,6 +2369,10 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val CHECKBOX_SLOP_PX = 10f
         /** Reach of a tap on ink in listening mode (dp). */
         private const val AUDIO_TAP_RADIUS_DP = 16f
+        /** Hold the pen this long at the end of a stroke to snap it to a shape. */
+        private const val HOLD_TO_SNAP_MS = 550L
+        /** Movement (dp) that still counts as holding still. */
+        private const val HOLD_SLOP_DP = 4f
         const val MIN_OBJECT_SIZE = 40f
         const val MAX_OBJECT_SIZE = 6000f
         /** Room below the last sheet for its page number. */

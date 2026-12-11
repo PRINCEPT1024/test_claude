@@ -324,4 +324,12 @@
     <string name="math_graph">Graph</string>
     <string name="math_graph_failed">Couldn’t draw the graph</string>
     <string name="close">Close</string>
+
+    <!-- Smart ink -->
+    <string name="shape_snap">Hold to snap shapes</string>
+    <string name="shape_snap_hint">Draw a line, box, circle, triangle or arrow and hold the pen still for a moment to make it neat</string>
+    <string name="smart_shapes">Straighten into shapes &amp; tables</string>
+    <string name="smart_tidy_writing">Tidy handwriting</string>
+    <string name="smart_no_shapes">No shapes found in the selection</string>
+    <string name="smart_already_tidy">That handwriting is already tidy</string>
 </resources>

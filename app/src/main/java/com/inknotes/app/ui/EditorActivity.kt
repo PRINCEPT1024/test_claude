@@ -228,6 +228,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             onRecordingChanged = { invalidateOptionsMenu() },
         )
         canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
+        canvasView.shapeSnap = prefs.getBoolean(KEY_SHAPE_SNAP, true)
         canvasView.bitmapProvider = BitmapProvider { name -> loadBitmap(name) }
         canvasView.partialEraser = prefs.getBoolean(KEY_PARTIAL_ERASER, true)
         canvasView.penType = runCatching { StrokeTool.valueOf(prefs.getString(KEY_PEN_TYPE, null)!!) }
@@ -555,6 +556,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        menu.findItem(R.id.action_shape_snap)?.isChecked = canvasView.shapeSnap
         menu.findItem(R.id.action_record)?.let {
             val rec = audio.isRecording
             it.setTitle(if (rec) R.string.rec_stop else R.string.rec_start)
@@ -592,6 +594,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_redo -> { textController.finish(); canvasView.redo() }
             R.id.action_rename -> showRenameDialog()
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
+            R.id.action_shape_snap -> {
+                canvasView.shapeSnap = !canvasView.shapeSnap
+                prefs.edit().putBoolean(KEY_SHAPE_SNAP, canvasView.shapeSnap).apply()
+                invalidateOptionsMenu()
+                if (canvasView.shapeSnap) Snackbar.make(canvasView, R.string.shape_snap_hint, Snackbar.LENGTH_LONG).show()
+            }
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_page_color -> showPaperColorDialog()
             R.id.action_record -> { textController.finish(); audio.toggleRecording() }
@@ -670,8 +678,16 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             menu.add(0, 1, 0, R.string.hw_to_text)
             menu.add(0, 2, 1, R.string.hw_copy_text)
             menu.add(0, 3, 2, R.string.math_solve)
+            menu.add(0, 4, 3, R.string.smart_shapes)
+            menu.add(0, 5, 4, R.string.smart_tidy_writing)
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    4 -> if (!canvasView.tidyLassoDiagram()) {
+                        Snackbar.make(canvasView, R.string.smart_no_shapes, Snackbar.LENGTH_LONG).show()
+                    }
+                    5 -> if (!canvasView.tidyLassoHandwriting()) {
+                        Snackbar.make(canvasView, R.string.smart_already_tidy, Snackbar.LENGTH_LONG).show()
+                    }
                     1 -> recognizeLasso { text -> convertLassoToText(text) }
                     2 -> recognizeLasso { text ->
                         runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text)) }
@@ -1553,6 +1569,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     companion object {
         const val EXTRA_NOTE_ID = "note_id"
         private const val KEY_STYLUS_ONLY = "stylus_only"
+        private const val KEY_SHAPE_SNAP = "shape_snap"
         private const val KEY_SPELLCHECK = "spellcheck"
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
