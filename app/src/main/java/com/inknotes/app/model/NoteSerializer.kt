@@ -21,6 +21,11 @@ object NoteSerializer {
         root.put("layout", doc.layout.name)
         root.put("paperColor", doc.paperColor)
         if (!doc.pageHeader.isDefault) root.put("pageHeader", headerToJson(doc.pageHeader))
+        doc.pdf?.let { pdf ->
+            val sizes = FloatArray(pdf.pageCount * 2)
+            pdf.pages.forEachIndexed { i, p -> sizes[i * 2] = p.width; sizes[i * 2 + 1] = p.height }
+            root.put("pdf", JSONObject().put("file", pdf.fileName).put("sizes", encodeFloats(sizes)))
+        }
 
         val images = JSONArray()
         for (img in doc.images) {
@@ -117,6 +122,13 @@ object NoteSerializer {
             paperColor = PaperColors.sanitize(root.optInt("paperColor", PaperColors.DEFAULT)),
         )
         root.optJSONObject("pageHeader")?.let { doc.pageHeader = headerFromJson(it) }
+        root.optJSONObject("pdf")?.let { o ->
+            val file = o.optString("file", "")
+            val sizes = runCatching { decodeFloats(o.getString("sizes")) }.getOrNull()
+            if (file.isNotEmpty() && !file.contains('/') && sizes != null && sizes.size >= 2) {
+                doc.pdf = PdfBacking(file, (0 until sizes.size / 2).map { PdfPageSize(sizes[it * 2], sizes[it * 2 + 1]) })
+            }
+        }
         root.optJSONArray("images")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)

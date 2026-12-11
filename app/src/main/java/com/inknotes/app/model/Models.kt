@@ -274,6 +274,9 @@ class NoteDocument(
     /** Header / footer printed on every sheet (and the Cornell template's topic and date). */
     var pageHeader: PageHeader = PageHeader()
 
+    /** The PDF this note was imported from (its pages are drawn under the writing), if any. */
+    var pdf: PdfBacking? = null
+
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
     fun shape(id: String?): ShapeItem? = if (id == null) null else shapes.firstOrNull { it.id == id }
@@ -320,9 +323,13 @@ class NoteDocument(
         texts.mapTo(mutableListOf()) { it.copy() },
         shapes.mapTo(mutableListOf()) { it.copy() },
         paperColor,
-    ).also { it.pageHeader = pageHeader.copy() }
+    ).also {
+        it.pageHeader = pageHeader.copy()
+        it.pdf = pdf
+    }
 
-    val isEmpty: Boolean get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty()
+    val isEmpty: Boolean
+        get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty() && pdf == null
 
     companion object {
         fun create(
@@ -360,6 +367,43 @@ data class PageHeader(
     fun pageLabel(index: Int): String = if (pageNumbers) "${index + 1}" else ""
 
     val isDefault: Boolean get() = this == PageHeader()
+}
+
+/** Size of one PDF page, in PDF points (1/72 inch). */
+data class PdfPageSize(val width: Float, val height: Float)
+
+/**
+ * An imported PDF, stored in the note's folder as `pdf/<fileName>`. Page i is drawn on
+ * sheet i, scaled to fit inside the sheet's margins-free area and centred.
+ */
+data class PdfBacking(val fileName: String, val pages: List<PdfPageSize>) {
+    val pageCount: Int get() = pages.size
+
+    /** Where page [index] sits on a sheet at (left, top) of size w × h: [l, t, r, b], or null. */
+    fun fit(index: Int, left: Float, top: Float, w: Float, h: Float): FloatArray? {
+        val p = pages.getOrNull(index) ?: return null
+        if (p.width <= 0f || p.height <= 0f) return null
+        val s = minOf(w / p.width, h / p.height)
+        val pw = p.width * s
+        val ph = p.height * s
+        val l = left + (w - pw) / 2f
+        val t = top + (h - ph) / 2f
+        return floatArrayOf(l, t, l + pw, t + ph)
+    }
+
+    /** A4 / Letter sheet that suits the first page (landscape for wide PDFs). */
+    fun suggestedLayout(): PageLayout {
+        val p = pages.firstOrNull() ?: return PageLayout.A4_PORTRAIT
+        val letter = p.width > 0 && kotlin.math.abs(p.height / p.width - 11f / 8.5f) < 0.02f ||
+            p.height > 0 && kotlin.math.abs(p.width / p.height - 11f / 8.5f) < 0.02f
+        val landscape = p.width > p.height
+        return when {
+            letter && landscape -> PageLayout.LETTER_LANDSCAPE
+            letter -> PageLayout.LETTER_PORTRAIT
+            landscape -> PageLayout.A4_LANDSCAPE
+            else -> PageLayout.A4_PORTRAIT
+        }
+    }
 }
 
 data class NoteSummary(

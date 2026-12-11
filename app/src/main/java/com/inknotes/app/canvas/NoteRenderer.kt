@@ -47,6 +47,18 @@ fun interface BitmapProvider {
     fun bitmapFor(fileName: String): Bitmap?
 }
 
+/** Pages of a note's imported PDF, rendered as bitmaps. */
+interface PdfPages {
+    /**
+     * Page [index] about [widthPx] pixels wide. May return a lower-resolution copy (or null)
+     * while a sharper one is being made; the owner redraws when it is ready.
+     */
+    fun page(index: Int, widthPx: Int): Bitmap?
+
+    /** Page [index] at [widthPx], rendered now if needed (export, off the main thread). */
+    fun pageNow(index: Int, widthPx: Int): Bitmap? = page(index, widthPx)
+}
+
 /**
  * Draws note content in page coordinates. The caller sets up the page->screen transform.
  *
@@ -114,6 +126,32 @@ class NoteRenderer {
         if (darkPages) DarkInk.paper(doc.paperColor) else doc.paperColor
 
     private val displayDesk: Int get() = if (darkPages) DarkInk.DESK else deskColor
+
+    /** Pages of the note's PDF, if it has one. */
+    var pdfPages: PdfPages? = null
+
+    /** Screen (or output) pixels per page unit, to pick the PDF page resolution. */
+    var pdfScale: Float = 1f
+
+    /** Render PDF pages right away (export) instead of using what is cached. */
+    var pdfSync: Boolean = false
+
+    private val pdfPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val darkPdfFilter by lazy { android.graphics.ColorMatrixColorFilter(DarkInk.MATRIX) }
+    private val pdfDst = RectF()
+
+    /** Draw page [index] of the note's PDF on [sheet] (under everything else on it). */
+    fun drawPdfPage(canvas: Canvas, doc: NoteDocument, index: Int, sheet: RectF) {
+        val pdf = doc.pdf ?: return
+        val pages = pdfPages ?: return
+        val r = pdf.fit(index, sheet.left, sheet.top, sheet.width(), sheet.height()) ?: return
+        pdfDst.set(r[0], r[1], r[2], r[3])
+        val px = (pdfDst.width() * pdfScale).toInt().coerceIn(64, MAX_PDF_PX)
+        val bmp = (if (pdfSync) pages.pageNow(index, px) else pages.page(index, px)) ?: return
+        // Dark pages: show the PDF with the same colour mapping as the ink (display only).
+        pdfPaint.colorFilter = if (darkPages) darkPdfFilter else null
+        canvas.drawBitmap(bmp, null, pdfDst, pdfPaint)
+    }
 
     /** Text box currently open in the on-canvas editor; it is drawn by the editor instead. */
     var hiddenTextId: String? = null
@@ -394,6 +432,7 @@ class NoteRenderer {
             canvas.clipRect(page)
             tmpRect.setIntersect(page, visible)
             drawPaper(canvas, doc.background, tmpRect, displayPaper(doc), page, doc, index)
+            drawPdfPage(canvas, doc, index, page)
             drawContent(canvas, doc, bitmaps)
             canvas.restore()
             if (showPageNumbers) {
@@ -423,8 +462,9 @@ class NoteRenderer {
 
     /** Number of sheets that contain content (at least 1). */
     fun contentPageCount(doc: NoteDocument): Int {
-        val b = contentBounds(doc) ?: return 1
-        return doc.layout.pageIndexAt(b.bottom - 1f) + 1
+        val pdfPages = doc.pdf?.pageCount ?: 0
+        val b = contentBounds(doc) ?: return max(1, pdfPages)
+        return max(doc.layout.pageIndexAt(b.bottom - 1f) + 1, pdfPages)
     }
 
     /** Unpinned pictures, shapes and text boxes, which float above the page (text on top). */
@@ -750,6 +790,8 @@ class NoteRenderer {
             canvas.scale(s, s)
             canvas.clipRect(page)
             drawPaper(canvas, doc.background, page, displayPaper(doc), page, doc, 0)
+            pdfScale = s
+            drawPdfPage(canvas, doc, 0, page)
             drawContent(canvas, doc, bitmaps)
             drawFloatingLayer(canvas, doc, bitmaps)
             return bmp
@@ -809,5 +851,7 @@ class NoteRenderer {
 
         private val LINE_INK = Color.rgb(0x5C, 0x7C, 0xA8)
         const val MAX_TEXT_WIDTH = 720f
+        /** Widest PDF page bitmap (memory: 2048 × 2900 × 4 bytes ≈ 24 MB). */
+        const val MAX_PDF_PX = 2048
     }
 }

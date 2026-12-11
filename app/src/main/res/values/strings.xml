@@ -254,4 +254,29 @@
     <string name="restore_done">Restored: %1$d added, %2$d updated, %3$d already up to date</string>
     <string name="restore_not_backup">That file isn’t an InkNotes backup</string>
     <string name="restore_failed">Couldn’t restore: %s</string>
+
+    <!-- PDF import and sharing -->
+    <string name="import_pdf">Import…</string>
+    <string name="import_title">Import as a new note</string>
+    <string name="import_kind_pdf">PDF (write on its pages)</string>
+    <string name="import_kind_pictures">Pictures (one per page)</string>
+    <string name="import_kind_office">Word or PowerPoint file</string>
+    <string name="import_office_help">Word and PowerPoint files can’t be opened directly yet. In Word, PowerPoint, Google Docs or Slides, choose Save as / Download → PDF, then import the PDF here to write on its pages.</string>
+    <string name="importing_pictures">Importing pictures…</string>
+    <string name="import_pictures_failed">Couldn’t read those pictures</string>
+    <string name="importing_pdf">Importing PDF…</string>
+    <string name="import_pdf_failed">Couldn’t open that PDF (it may be damaged or password-protected)</string>
+    <string name="share_as">Share or export…</string>
+    <string name="share_notebook">Share notebook…</string>
+    <string name="share_note_as">Share note as</string>
+    <string name="share_notebook_as">Share notebook as</string>
+    <string name="share_pdf">PDF</string>
+    <string name="share_images">Pictures (one per page)</string>
+    <string name="share_markdown">Markdown text</string>
+    <string name="share_web">Web page (opens in any browser)</string>
+    <string name="share_text_label">Typed text</string>
+    <string name="share_preparing">Preparing…</string>
+    <string name="share_failed">Couldn’t prepare the file to share</string>
+    <string name="notebook_empty">This notebook has no notes yet</string>
+    <string name="picture">Picture</string>
 </resources>

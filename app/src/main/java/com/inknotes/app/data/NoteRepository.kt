@@ -7,10 +7,16 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.inknotes.app.model.BackupArchive
+import com.inknotes.app.model.ImageItem
 import com.inknotes.app.model.Library
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
+import com.inknotes.app.model.NotePlacement
 import com.inknotes.app.model.NoteSummary
+import com.inknotes.app.model.PageBackground
+import com.inknotes.app.model.PageLayout
+import com.inknotes.app.model.PdfBacking
+import com.inknotes.app.model.PdfPageSize
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +36,7 @@ import kotlin.math.max
  *   files/notes/<id>/meta.json    title + timestamps (cheap to list)
  *   files/notes/<id>/thumb.png    preview for the list screen
  *   files/notes/<id>/images/      pictures inserted into the note
+ *   files/notes/<id>/pdf/         an imported PDF the note is written on
  *
  * All disk work goes through one single-threaded [dispatcher], so a save queued when the
  * editor closes always completes before the list screen reloads.
@@ -140,6 +147,91 @@ class NoteRepository private constructor(context: Context) {
         val r = BackupArchive.restore(input, root, File(filesDir, "restore-tmp"))
         r.libraryJson?.let { json -> updateLibrary { it.mergeFrom(Library.fromJson(json)) } }
         return r
+    }
+
+    fun pdfFile(noteId: String, fileName: String) = File(File(noteDir(noteId), "pdf"), fileName)
+
+    /**
+     * Make a new note from a PDF: the file is copied into the note's folder and each of its
+     * pages becomes a sheet to write on. Returns the new note's id, or null if the file isn't
+     * a readable PDF. [placement] puts it in a notebook / tag (call on [dispatcher]).
+     */
+    fun importPdf(uri: Uri, title: String, placement: NotePlacement?): String? {
+        val id = newId()
+        val dir = File(noteDir(id), "pdf").apply { mkdirs() }
+        val file = File(dir, "source.pdf")
+        return try {
+            resolver.openInputStream(uri)?.use { input -> FileOutputStream(file).use { input.copyTo(it) } }
+                ?: throw java.io.IOException("unreadable")
+            val sizes = PdfPageCache.pageSizes(file)
+            if (sizes.isEmpty()) throw java.io.IOException("no pages")
+            val backing = PdfBacking(file.name, sizes.map { (w, h) -> PdfPageSize(w, h) })
+            val doc = NoteDocument.create(id, title = title, layout = backing.suggestedLayout())
+            doc.background = PageBackground.PLAIN
+            doc.pdf = backing
+            val thumb = PdfPageCache.thumbnail(file, 360)
+            save(doc, thumb?.let { framedThumbnail(it) })
+            thumb?.recycle()
+            if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
+            id
+        } catch (e: Exception) {
+            noteDir(id).deleteRecursively()
+            null
+        }
+    }
+
+    /**
+     * Make a new note from pictures (photos of a whiteboard, scanned pages…): one picture per
+     * sheet, pinned so it can be written on. Returns the new note's id, or null if none of
+     * the pictures could be read (call on [dispatcher]).
+     */
+    fun importPictures(uris: List<Uri>, title: String, placement: NotePlacement?): String? {
+        val id = newId()
+        val imported = uris.mapNotNull { importImage(id, it) }
+        if (imported.isEmpty()) {
+            noteDir(id).deleteRecursively()
+            return null
+        }
+        val first = imported[0].bitmap
+        val layout = if (first.width > first.height) PageLayout.A4_LANDSCAPE else PageLayout.A4_PORTRAIT
+        val doc = NoteDocument.create(id, title = title, layout = layout)
+        doc.background = PageBackground.PLAIN
+        val margin = 24f
+        imported.forEachIndexed { i, img ->
+            val availW = layout.width - 2 * margin
+            val availH = layout.height - 2 * margin
+            val s = minOf(availW / img.bitmap.width, availH / img.bitmap.height)
+            val w = img.bitmap.width * s
+            val h = img.bitmap.height * s
+            val top = layout.pageTop(i)
+            doc.images += ImageItem(
+                newId(), img.fileName,
+                x = (layout.width - w) / 2f, y = top + (layout.height - h) / 2f,
+                width = w, height = h, pinned = true, z = i + 1,
+            )
+        }
+        val byName = imported.associate { it.fileName to it.bitmap }
+        val thumb = runCatching {
+            com.inknotes.app.canvas.NoteRenderer().renderThumbnail(doc, { byName[it] }, 480, 360)
+        }.getOrNull()
+        save(doc, thumb)
+        thumb?.recycle()
+        imported.forEach { it.bitmap.recycle() }
+        if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
+        return id
+    }
+
+    /** A first-page picture centred on the library card's grey desk, like other page notes. */
+    private fun framedThumbnail(page: Bitmap): Bitmap {
+        val w = 480; val h = 360
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(android.graphics.Color.rgb(0xE4, 0xE6, 0xEA))
+        val s = minOf(w.toFloat() / page.width, h.toFloat() / page.height) * 0.94f
+        val dw = page.width * s; val dh = page.height * s
+        val dst = android.graphics.RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f)
+        c.drawBitmap(page, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return out
     }
 
     /** Remove picture files no longer referenced by the note (call when the editor closes). */

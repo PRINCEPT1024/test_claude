@@ -123,6 +123,14 @@ class NoteCanvasView @JvmOverloads constructor(
     /** Eraser rubs out only the ink under it (true) or whole strokes (false). */
     var partialEraser: Boolean = true
 
+    /** Pages of the note's imported PDF, drawn under the writing. */
+    var pdfPages: PdfPages?
+        get() = renderer.pdfPages
+        set(value) {
+            renderer.pdfPages = value
+            invalidateBase()
+        }
+
     /** Show pages dark (display only; see [NoteRenderer.darkPages]). */
     var darkPages: Boolean = false
         set(value) {
@@ -988,6 +996,7 @@ class NoteCanvasView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(tx, ty)
         canvas.scale(scale, scale)
+        renderer.pdfScale = scale
         renderer.drawPageLayer(canvas, d, bitmapProvider, visibleRect, pageCount)
         canvas.restore()
     }

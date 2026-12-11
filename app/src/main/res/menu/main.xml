@@ -16,6 +16,11 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/action_import_pdf"
+        android:title="@string/import_pdf"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_backup"
         android:title="@string/backup_now"
         app:showAsAction="never" />

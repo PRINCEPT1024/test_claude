@@ -101,6 +101,12 @@ class MainActivity : AppCompatActivity() {
     private val openBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) confirmRestore(uri)
     }
+    private val openPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPdf(uri)
+    }
+    private val openPictures = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importPictures(uris)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -346,23 +352,98 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ notes
 
-    private fun newNote() {
-        val id = newId()
+    /** Where a note made now belongs: the open notebook, tag or favourites (null: nowhere). */
+    private fun currentPlacement(): NotePlacement? {
         val folder = if (mode == Mode.NOTEBOOKS) folderId else null
         val t = if (mode == Mode.TAG) tag else null
         val fav = mode == Mode.FAVORITES
-        if (folder != null || t != null || fav) {
+        return if (folder != null || t != null || fav) NotePlacement(folderId = folder, tags = listOfNotNull(t), favorite = fav)
+        else null
+    }
+
+    private fun newNote() {
+        val id = newId()
+        val placement = currentPlacement()
+        if (placement != null) {
             lifecycleScope.launch {
-                withContext(repo.dispatcher) {
-                    repo.updateLibrary { lib ->
-                        lib.update(id) { NotePlacement(folderId = folder, tags = listOfNotNull(t), favorite = fav) }
-                    }
-                }
+                withContext(repo.dispatcher) { repo.updateLibrary { lib -> lib.update(id) { placement } } }
                 startActivity(EditorActivity.intent(this@MainActivity, id))
             }
         } else {
             startActivity(EditorActivity.intent(this, id))
         }
+    }
+
+    /** Make a note from a PDF (each page a sheet to write on) and open it. */
+    private fun importPdf(uri: Uri) {
+        val title = displayName(uri).substringBeforeLast('.').trim()
+        val placement = currentPlacement()
+        snack(getString(R.string.importing_pdf))
+        lifecycleScope.launch {
+            val id = withContext(repo.dispatcher) { repo.importPdf(uri, title, placement) }
+            if (id == null) {
+                snack(getString(R.string.import_pdf_failed))
+                return@launch
+            }
+            refresh()
+            startActivity(EditorActivity.intent(this@MainActivity, id))
+        }
+    }
+
+    /** PDF, pictures, or (not readable here) Word / PowerPoint, which are saved as PDF first. */
+    private fun showImportDialog() {
+        val items = arrayOf(getString(R.string.import_kind_pdf), getString(R.string.import_kind_pictures), getString(R.string.import_kind_office))
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.import_title)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> openPdf.launch(arrayOf("application/pdf"))
+                    1 -> openPictures.launch(arrayOf("image/*"))
+                    else -> MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.import_kind_office)
+                        .setMessage(R.string.import_office_help)
+                        .setPositiveButton(R.string.import_kind_pdf) { _, _ -> openPdf.launch(arrayOf("application/pdf")) }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importPictures(uris: List<Uri>) {
+        val title = if (uris.size == 1) displayName(uris[0]).substringBeforeLast('.').trim() else ""
+        val placement = currentPlacement()
+        snack(getString(R.string.importing_pictures))
+        lifecycleScope.launch {
+            val id = withContext(repo.dispatcher) { repo.importPictures(uris, title, placement) }
+            if (id == null) {
+                snack(getString(R.string.import_pictures_failed))
+                return@launch
+            }
+            refresh()
+            startActivity(EditorActivity.intent(this@MainActivity, id))
+        }
+    }
+
+    private fun shareNote(note: NoteSummary) {
+        ShareDialog.show(this, note.title, notebook = false) {
+            listOfNotNull(repo.load(note.id))
+        }
+    }
+
+    /** Every note of a notebook (its own first, then each section's), oldest first. */
+    private fun shareNotebook(f: Folder) {
+        val ids = notes.map { it.id }
+        val created = notes.associate { it.id to it.createdAt }
+        val ordered = library.descendants(f.id).flatMap { fid ->
+            library.notesIn(fid, ids).sortedBy { created[it] ?: 0L }
+        }
+        if (ordered.isEmpty()) {
+            snack(getString(R.string.notebook_empty))
+            return
+        }
+        ShareDialog.show(this, f.name, notebook = true) { ordered.mapNotNull { repo.load(it) } }
     }
 
     private fun showNoteMenu(note: NoteSummary, anchor: View) {
@@ -372,9 +453,11 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, 2, 1, R.string.move_to)
             menu.add(0, 3, 2, R.string.edit_tags)
             menu.add(0, 4, 3, if (fav) R.string.unfavorite else R.string.favorite)
-            menu.add(0, 5, 4, R.string.delete)
+            menu.add(0, 6, 4, R.string.share_as)
+            menu.add(0, 5, 5, R.string.delete)
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    6 -> shareNote(note)
                     1 -> rename(note)
                     2 -> showMoveDialog(note)
                     3 -> showTagsDialog(note)
@@ -502,9 +585,11 @@ class MainActivity : AppCompatActivity() {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, R.string.edit_notebook)
             if (f.parentId == null) menu.add(0, 2, 1, R.string.new_section)
-            menu.add(0, 3, 2, R.string.delete)
+            menu.add(0, 4, 2, R.string.share_notebook)
+            menu.add(0, 3, 3, R.string.delete)
             setOnMenuItemClickListener {
                 when (it.itemId) {
+                    4 -> shareNotebook(f)
                     1 -> showFolderDialog(f, f.parentId)
                     2 -> showFolderDialog(null, f.id)
                     3 -> confirmDeleteFolder(f)
@@ -715,6 +800,7 @@ class MainActivity : AppCompatActivity() {
                 val parent = if (mode == Mode.NOTEBOOKS) folderId else null
                 showFolderDialog(null, parent)
             }
+            R.id.action_import_pdf -> showImportDialog()
             R.id.action_backup -> createBackup.launch(backupFileName())
             R.id.action_auto_backup -> showAutoBackupDialog()
             R.id.action_restore -> openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))

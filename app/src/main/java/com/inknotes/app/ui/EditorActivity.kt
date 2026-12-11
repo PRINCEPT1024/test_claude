@@ -55,6 +55,7 @@ import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.canvas.ObjectClip
 import com.inknotes.app.model.NoteDocument
+import com.inknotes.app.data.PdfPageCache
 import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.LineStyle
@@ -103,6 +104,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var textController: TextEditingController
 
     private var doc: NoteDocument? = null
+    /** Pages of the note's imported PDF (null for ordinary notes). */
+    private var pdfCache: PdfPageCache? = null
     private var dirty = false
     private var autosaveJob: Job? = null
     private var canUndo = false
@@ -147,10 +150,17 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         if (uri == null) return@registerForActivityResult
         val copy = d.snapshotCopy()
         val bitmaps = canvasView.bitmapProvider
+        val pdfFile = copy.pdf?.let { repo.pdfFile(copy.id, it.fileName) }
         lifecycleScope.launch {
             val pages = withContext(Dispatchers.IO) {
                 runCatching {
-                    contentResolver.openOutputStream(uri)?.use { PdfExporter.export(copy, bitmaps, it) }
+                    // Its own copy of the PDF pages, so closing the editor can't cut the export short.
+                    val pdf = pdfFile?.let { f -> runCatching { PdfPageCache(f) }.getOrNull() }
+                    try {
+                        contentResolver.openOutputStream(uri)?.use { PdfExporter.export(copy, bitmaps, it, pdf) }
+                    } finally {
+                        pdf?.close()
+                    }
                 }.getOrNull()
             }
             val msg = if (pages != null) resources.getQuantityString(R.plurals.pdf_exported, pages, pages)
@@ -243,6 +253,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 paperColor = prefs.getInt(KEY_PAPER_COLOR, PaperColors.DEFAULT),
             ).also { dirty = true }
             doc = d
+            d.pdf?.let { p ->
+                pdfCache = runCatching {
+                    PdfPageCache(repo.pdfFile(d.id, p.fileName)) { canvasView.invalidateBase() }
+                }.getOrNull()
+                canvasView.pdfPages = pdfCache
+            }
             canvasView.document = d
             updateTitle()
             invalidateOptionsMenu()
@@ -535,6 +551,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             it.isChecked = ThemeSettings.darkPagesEnabled(this)
         }
         menu.findItem(layoutMenuId(doc?.layout ?: PageLayout.INFINITE))?.isChecked = true
+        // A PDF's pages need sheets to sit on.
+        menu.findItem(R.id.layout_infinite)?.isEnabled = doc?.pdf == null
         val bg = doc?.background
         menu.findItem(
             when (bg) {
@@ -586,6 +604,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.bg_music -> setBackgroundStyle(PageBackground.MUSIC)
             R.id.action_delete_note -> confirmDeleteNote()
             R.id.action_export_pdf -> { textController.finish(); canvasView.cancelCrop(); startPdfExport() }
+            R.id.action_share -> { textController.finish(); canvasView.cancelCrop(); shareNote() }
             R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
             R.id.layout_a4_portrait -> changeLayout(PageLayout.A4_PORTRAIT)
             R.id.layout_a4_landscape -> changeLayout(PageLayout.A4_LANDSCAPE)
@@ -614,13 +633,20 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         textController.finish()
         canvasView.cancelCrop()
         if (d.layout == layout) return
-        prefs.edit().putString(KEY_DEFAULT_LAYOUT, layout.name).apply()
+        if (d.pdf != null && !layout.isPaged) return
+        if (d.pdf == null) prefs.edit().putString(KEY_DEFAULT_LAYOUT, layout.name).apply()
         canvasView.setPageLayout(layout)
         invalidateOptionsMenu()
     }
 
     override fun onLayoutChanged(layout: PageLayout) {
         invalidateOptionsMenu()
+    }
+
+    private fun shareNote() {
+        val d = doc ?: return
+        val copy = d.snapshotCopy()
+        ShareDialog.show(this, copy.title, notebook = false) { listOf(copy) }
     }
 
     private fun startPdfExport() {
@@ -1293,6 +1319,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         clipboard.removePrimaryClipChangedListener(clipListener)
+        canvasView.pdfPages = null
+        pdfCache?.close()
+        pdfCache = null
         if (isFinishing) {
             doc?.let { d ->
                 val copy = d.snapshotCopy()
@@ -1313,7 +1342,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val copy = d.snapshotCopy()
         if (copy.isEmpty && copy.title.isBlank()) return
         val thumb = runCatching {
-            NoteRenderer().renderThumbnail(copy, canvasView.bitmapProvider, THUMB_W, THUMB_H)
+            NoteRenderer().apply { pdfPages = pdfCache }
+                .renderThumbnail(copy, canvasView.bitmapProvider, THUMB_W, THUMB_H)
         }.getOrNull()
         repo.appScope.launch {
             repo.save(copy, thumb)

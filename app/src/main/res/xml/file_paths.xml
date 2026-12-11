@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pictures copied in InkNotes, shared on the clipboard so other apps can paste them. -->
 <paths>
+    <!-- Pictures copied in InkNotes, shared on the clipboard so other apps can paste them. -->
     <files-path name="clipboard" path="clipboard/" />
+    <!-- Notes exported for sharing (PDF, pictures, Markdown, web page). -->
+    <cache-path name="share" path="share/" />
 </paths>
