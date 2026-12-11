@@ -579,4 +579,93 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
     </FrameLayout>
+
+    <!-- Recording in progress, or playback of a recording (tap writing to jump there). -->
+    <LinearLayout
+        android:id="@+id/audio_bar"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:background="?attr/colorSurfaceContainer"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="4dp"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/audio_play"
+            style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/audio_play"
+            app:icon="@drawable/ic_play" />
+
+        <View
+            android:id="@+id/audio_rec_dot"
+            android:layout_width="12dp"
+            android:layout_height="12dp"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/rec_dot" />
+
+        <TextView
+            android:id="@+id/audio_time"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFeatureSettings="tnum"
+            android:textAppearance="?attr/textAppearanceLabelLarge" />
+
+        <SeekBar
+            android:id="@+id/audio_seek"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/audio_rec_label"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/rec_in_progress"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:textColor="?android:attr/textColorSecondary" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/audio_speed"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="48dp"
+            android:contentDescription="@string/audio_speed"
+            android:text="1×" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/audio_list"
+            style="@style/Widget.Material3.Button.IconButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/recordings"
+            android:tooltipText="@string/recordings"
+            app:icon="@drawable/ic_list_bulleted" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/audio_stop"
+            style="@style/Widget.Material3.Button.TonalButton.Icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/rec_stop"
+            app:icon="@drawable/ic_stop" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/audio_close"
+            style="@style/Widget.Material3.Button.IconButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/audio_close"
+            android:tooltipText="@string/audio_close"
+            app:icon="@drawable/ic_close" />
+    </LinearLayout>
 </LinearLayout>

@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.inknotes.app.R
+import com.inknotes.app.model.AudioMark
 import com.inknotes.app.model.BoxObject
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.CropMath
@@ -88,6 +89,8 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onCropModeChanged(active: Boolean) {}
         /** Ink was lassoed, or the lasso selection was cleared. */
         fun onLassoSelectionChanged(hasSelection: Boolean) {}
+        /** A tap in listening mode ([audioTapMode]) at a page point, with a touch radius. */
+        fun onAudioTap(pageX: Float, pageY: Float, radius: Float) {}
     }
 
     var listener: Listener? = null
@@ -122,6 +125,31 @@ class NoteCanvasView @JvmOverloads constructor(
 
     /** Eraser rubs out only the ink under it (true) or whole strokes (false). */
     var partialEraser: Boolean = true
+
+    /** While recording: the moment to stamp on each new stroke (null when not recording). */
+    var audioClock: (() -> AudioMark?)? = null
+
+    /**
+     * Listening mode (a recording is open for playback): one finger scrolls, taps go to
+     * [Listener.onAudioTap] instead of writing.
+     */
+    var audioTapMode: Boolean = false
+        set(value) {
+            if (value == field) return
+            field = value
+            if (value) {
+                clearLassoSelection()
+                if (selectedId != null) selectedId = null
+            }
+            invalidate()
+        }
+
+    /** Strokes drawn faded (written later in the recording being replayed). */
+    fun setFadedStrokes(ids: Set<String>) {
+        if (ids == renderer.fadedStrokeIds) return
+        renderer.fadedStrokeIds = ids
+        invalidateBase()
+    }
 
     /** Pages of the note's imported PDF, drawn under the writing. */
     var pdfPages: PdfPages?
@@ -772,7 +800,7 @@ class NoteCanvasView @JvmOverloads constructor(
             is TextItem -> d.texts += o
         }
         // Ink on a picture is stored relative to the picture, so it just needs the new owner.
-        for (s in ink) d.strokes += Stroke(newId(), s.tool, s.color, s.width, s.points, o.id)
+        for (s in ink) d.strokes += Stroke(newId(), s.tool, s.color, s.width, s.points, o.id, s.audio)
         selectedId = o.id
         changed()
     }
@@ -1174,7 +1202,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private enum class Gesture {
         NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP,
-        CROP, LASSO_DRAW, LASSO_MOVE, LASSO_SCALE, LASSO_ROTATE,
+        CROP, LASSO_DRAW, LASSO_MOVE, LASSO_SCALE, LASSO_ROTATE, AUDIO_TAP,
     }
 
     private enum class Button { DELETE, PIN, UNPIN_BADGE, CROP_BADGE, EDIT_TEXT, ROTATE_90 }
@@ -1255,6 +1283,12 @@ class NoteCanvasView @JvmOverloads constructor(
         // (a pen landing afterwards still takes over in onPointerDown).
         if (stylusOnly && !isStylus && ev.getTouchMajor(index) > palmSizePx) {
             gesture = Gesture.NONE
+            return
+        }
+
+        // Listening: taps jump the recording to what was written there; drags scroll.
+        if (audioTapMode && crop == null && !textEditing) {
+            gesture = Gesture.AUDIO_TAP
             return
         }
 
@@ -1462,7 +1496,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 beginPinch(ev, Gesture.PINCH)
             }
             Gesture.MOVE_ITEM -> beginPinch(ev, if (activeObj != null) Gesture.PINCH_ITEM else Gesture.PINCH)
-            Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
+            Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.AUDIO_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
             Gesture.PINCH, Gesture.PINCH_ITEM -> resetPinchTracking(ev, -1)
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM -> Unit
             Gesture.LASSO_DRAW -> {
@@ -1528,7 +1562,7 @@ class NoteCanvasView @JvmOverloads constructor(
                     gesture = if (gesture == Gesture.PINCH_ITEM) Gesture.MOVE_ITEM else Gesture.PAN
                 }
             }
-            Gesture.PAN, Gesture.SELECT_TAP -> {
+            Gesture.PAN, Gesture.SELECT_TAP, Gesture.AUDIO_TAP -> {
                 if (ev.getPointerId(upIndex) == activePointerId) {
                     val keep = if (upIndex == 0) 1 else 0
                     activePointerId = ev.getPointerId(keep)
@@ -1583,7 +1617,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 clampTransform()
                 invalidate()
             }
-            Gesture.SELECT_TAP, Gesture.TEXT_TAP -> {
+            Gesture.SELECT_TAP, Gesture.TEXT_TAP, Gesture.AUDIO_TAP -> {
                 if (hypot(x - downX, y - downY) > touchSlop) {
                     gesture = Gesture.PAN
                     liveTransform = true
@@ -1761,6 +1795,7 @@ class NoteCanvasView @JvmOverloads constructor(
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM, Gesture.PINCH_ITEM -> {
                 if (gestureModified) changed(rebuildBase = false)
             }
+            Gesture.AUDIO_TAP -> listener?.onAudioTap(toPageX(x), toPageY(y), AUDIO_TAP_RADIUS_DP * density / scale)
             Gesture.SELECT_TAP -> {
                 val px = toPageX(x)
                 val py = toPageY(y)
@@ -1851,7 +1886,7 @@ class NoteCanvasView @JvmOverloads constructor(
         if (liveCount == 0) return
         // Smoothing takes the hand jitter out of the line (the ends stay put).
         val points = InkStyle.smooth(livePoints.copyOf(liveCount * 3))
-        var stroke = Stroke(newId(), liveTool(), liveColor, liveWidth, points)
+        var stroke = Stroke(newId(), liveTool(), liveColor, liveWidth, points, audio = audioClock?.invoke())
         stroke = Geometry.anchorIfOnPinnedImage(stroke, d.images)
         pushUndo()
         d.strokes += stroke
@@ -1888,7 +1923,7 @@ class NoteCanvasView @JvmOverloads constructor(
             d.strokes.removeAt(i)
             removed = true
             for (pts in pieces) {
-                val free = Stroke(newId(), s.tool, s.color, page.width, pts)
+                val free = Stroke(newId(), s.tool, s.color, page.width, pts, audio = s.audio)
                 d.strokes.add(i++, if (img != null) Geometry.anchorTo(free, img) else free)
             }
         }
@@ -2185,6 +2220,8 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val DUPLICATE_OFFSET = 24f
         /** Extra reach around a checklist box for taps (screen pixels). */
         private const val CHECKBOX_SLOP_PX = 10f
+        /** Reach of a tap on ink in listening mode (dp). */
+        private const val AUDIO_TAP_RADIUS_DP = 16f
         const val MIN_OBJECT_SIZE = 40f
         const val MAX_OBJECT_SIZE = 6000f
         /** Room below the last sheet for its page number. */

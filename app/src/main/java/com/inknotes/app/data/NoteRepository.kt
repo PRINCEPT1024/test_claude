@@ -37,6 +37,7 @@ import kotlin.math.max
  *   files/notes/<id>/thumb.png    preview for the list screen
  *   files/notes/<id>/images/      pictures inserted into the note
  *   files/notes/<id>/pdf/         an imported PDF the note is written on
+ *   files/notes/<id>/audio/       recordings made while writing
  *
  * All disk work goes through one single-threaded [dispatcher], so a save queued when the
  * editor closes always completes before the list screen reloads.
@@ -150,6 +151,10 @@ class NoteRepository private constructor(context: Context) {
     }
 
     fun pdfFile(noteId: String, fileName: String) = File(File(noteDir(noteId), "pdf"), fileName)
+    fun audioFile(noteId: String, fileName: String) = File(File(noteDir(noteId), "audio"), fileName)
+
+    /** Delete a recording's file (call on [dispatcher]). */
+    fun deleteAudio(noteId: String, fileName: String) { audioFile(noteId, fileName).delete() }
 
     /**
      * Make a new note from a PDF: the file is copied into the note's folder and each of its
@@ -238,6 +243,8 @@ class NoteRepository private constructor(context: Context) {
     fun deleteUnusedImages(doc: NoteDocument) {
         val used = doc.images.map { it.fileName }.toSet()
         imagesDir(doc.id).listFiles()?.forEach { if (it.name !in used) it.delete() }
+        val recs = doc.recordings.map { it.fileName }.toSet()
+        File(noteDir(doc.id), "audio").listFiles()?.forEach { if (it.name !in recs) it.delete() }
     }
 
     class ImportedImage(val fileName: String, val bitmap: Bitmap)

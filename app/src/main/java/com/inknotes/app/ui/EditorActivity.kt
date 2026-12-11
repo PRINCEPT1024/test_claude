@@ -102,6 +102,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var lassoDuplicate: MaterialButton
     private lateinit var lassoDelete: MaterialButton
     private lateinit var textController: TextEditingController
+    private lateinit var audio: AudioController
 
     private var doc: NoteDocument? = null
     /** Pages of the note's imported PDF (null for ordinary notes). */
@@ -216,6 +217,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
         canvasView.listener = this
+        audio = AudioController(
+            this, repo, canvasView, { doc },
+            onChanged = { onDocumentChanged() },
+            onRecordingChanged = { invalidateOptionsMenu() },
+        )
         canvasView.stylusOnly = prefs.getBoolean(KEY_STYLUS_ONLY, false)
         canvasView.bitmapProvider = BitmapProvider { name -> loadBitmap(name) }
         canvasView.partialEraser = prefs.getBoolean(KEY_PARTIAL_ERASER, true)
@@ -543,6 +549,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
         menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
+        menu.findItem(R.id.action_record)?.let {
+            val rec = audio.isRecording
+            it.setTitle(if (rec) R.string.rec_stop else R.string.rec_start)
+            it.setIcon(if (rec) R.drawable.ic_stop else R.drawable.ic_mic)
+        }
         menu.findItem(R.id.action_spellcheck)?.isChecked = textController.editor.spellCheck
         menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
         menu.findItem(R.id.action_dark_pages)?.let {
@@ -577,6 +588,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_page_color -> showPaperColorDialog()
+            R.id.action_record -> { textController.finish(); audio.toggleRecording() }
+            R.id.action_recordings -> { textController.finish(); audio.showRecordings() }
             R.id.action_header_footer -> showHeaderFooterDialog()
             R.id.action_shortcuts -> requestShowKeyboardShortcuts()
             R.id.action_spellcheck -> {
@@ -1277,6 +1290,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         refreshOptionsBar()
     }
 
+    override fun onAudioTap(pageX: Float, pageY: Float, radius: Float) = audio.onTap(pageX, pageY, radius)
+
     override fun onDocumentChanged() {
         dirty = true
         doc?.let { it.updatedAt = System.currentTimeMillis() }
@@ -1319,6 +1334,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         clipboard.removePrimaryClipChangedListener(clipListener)
+        audio.release(isFinishing)
         canvasView.pdfPages = null
         pdfCache?.close()
         pdfCache = null

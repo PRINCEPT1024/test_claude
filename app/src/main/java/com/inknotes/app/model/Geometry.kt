@@ -205,7 +205,7 @@ object Geometry {
             out[j + 1] = p[1]
             j += 3
         }
-        return Stroke(stroke.id, stroke.tool, stroke.color, stroke.width * sqrt(img.width * img.height), out)
+        return Stroke(stroke.id, stroke.tool, stroke.color, stroke.width * sqrt(img.width * img.height), out, audio = stroke.audio)
     }
 
     /**
@@ -246,7 +246,7 @@ object Geometry {
         for (i in doc.strokes.indices) {
             val s = doc.strokes[i]
             if (s.anchorId == null) {
-                doc.strokes[i] = Stroke(s.id, s.tool, s.color, s.width, translated(s.points, dx, dy))
+                doc.strokes[i] = Stroke(s.id, s.tool, s.color, s.width, translated(s.points, dx, dy), audio = s.audio)
             }
         }
         for (img in doc.images) { img.x += dx; img.y += dy }

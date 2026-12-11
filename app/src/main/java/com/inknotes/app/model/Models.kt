@@ -102,6 +102,8 @@ class Stroke(
     val width: Float,
     val points: FloatArray,
     val anchorId: String? = null,
+    /** When it was written during a recording (tap it to hear that moment). */
+    val audio: AudioMark? = null,
 ) {
     val pointCount: Int get() = points.size / 3
 
@@ -125,8 +127,19 @@ class Stroke(
     var renderCache: Any? = null
 
     fun withAnchor(anchorId: String?, newPoints: FloatArray, newWidth: Float) =
-        Stroke(id, tool, color, newWidth, newPoints, anchorId)
+        Stroke(id, tool, color, newWidth, newPoints, anchorId, audio)
 }
+
+/** A moment in a recording: [atMs] milliseconds into recording [recordingId]. */
+data class AudioMark(val recordingId: String, val atMs: Long)
+
+/** Audio recorded in a note, stored as `audio/<fileName>` in the note's folder. */
+data class Recording(
+    val id: String,
+    val fileName: String,
+    val startedAt: Long,
+    val durationMs: Long,
+)
 
 /**
  * Something placed on the page that can float above it (unpinned: move, resize, rotate) or be
@@ -277,6 +290,11 @@ class NoteDocument(
     /** The PDF this note was imported from (its pages are drawn under the writing), if any. */
     var pdf: PdfBacking? = null
 
+    /** Audio recorded while writing, oldest first. */
+    val recordings: MutableList<Recording> = mutableListOf()
+
+    fun recording(id: String?): Recording? = if (id == null) null else recordings.firstOrNull { it.id == id }
+
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
     fun text(id: String?): TextItem? = if (id == null) null else texts.firstOrNull { it.id == id }
     fun shape(id: String?): ShapeItem? = if (id == null) null else shapes.firstOrNull { it.id == id }
@@ -326,10 +344,12 @@ class NoteDocument(
     ).also {
         it.pageHeader = pageHeader.copy()
         it.pdf = pdf
+        it.recordings += recordings
     }
 
     val isEmpty: Boolean
-        get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty() && pdf == null
+        get() = strokes.isEmpty() && images.isEmpty() && texts.isEmpty() && shapes.isEmpty() && pdf == null &&
+            recordings.isEmpty()
 
     companion object {
         fun create(

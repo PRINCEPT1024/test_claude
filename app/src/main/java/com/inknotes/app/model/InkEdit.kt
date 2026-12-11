@@ -124,13 +124,13 @@ object InkEdit {
             out[i + 1] = b * x + d * y + f
         }
         val scale = sqrt(abs(a * d - b * c))
-        return Stroke(id, s.tool, s.color, s.width * scale, out)
+        return Stroke(id, s.tool, s.color, s.width * scale, out, audio = s.audio)
     }
 
     /** New colour, keeping the stroke's own transparency (highlighters stay see-through). */
     fun recolored(s: Stroke, color: Int): Stroke {
         val c = (color and 0x00FFFFFF) or (s.color and 0xFF000000.toInt())
-        return if (c == s.color) s else Stroke(s.id, s.tool, c, s.width, s.points, s.anchorId)
+        return if (c == s.color) s else Stroke(s.id, s.tool, c, s.width, s.points, s.anchorId, s.audio)
     }
 }
 

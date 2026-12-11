@@ -279,4 +279,28 @@
     <string name="share_failed">Couldn’t prepare the file to share</string>
     <string name="notebook_empty">This notebook has no notes yet</string>
     <string name="picture">Picture</string>
+
+    <!-- Audio recording linked to ink -->
+    <string name="rec_start">Record audio</string>
+    <string name="rec_stop">Stop</string>
+    <string name="rec_in_progress">Recording — what you write is linked to this moment</string>
+    <string name="rec_channel">Recording</string>
+    <string name="rec_notification_title">Recording a note</string>
+    <string name="rec_notification_text">Tap to return to your note</string>
+    <string name="rec_permission_needed">Recording needs microphone access</string>
+    <string name="rec_other_note">Another note is already recording. Stop it first.</string>
+    <string name="rec_failed">Couldn’t record audio</string>
+    <string name="rec_saved">Recording saved (%1$s)</string>
+    <string name="recordings">Recordings</string>
+    <string name="no_recordings">No recordings in this note yet. Tap the microphone to record.</string>
+    <string name="recording_n">Recording %1$d</string>
+    <string name="audio_play">Play</string>
+    <string name="audio_pause">Pause</string>
+    <string name="audio_speed">Playback speed</string>
+    <string name="audio_close">Close player</string>
+    <string name="audio_position">%1$s / %2$s</string>
+    <string name="audio_missing">That recording’s file is missing</string>
+    <string name="audio_tap_hint">Tap writing made while recording to hear that moment</string>
+    <string name="delete_recording_title">Delete recording?</string>
+    <string name="delete_recording_message">The audio is removed. Your writing stays.</string>
 </resources>

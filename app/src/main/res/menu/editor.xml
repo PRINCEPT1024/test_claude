@@ -15,6 +15,18 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/action_record"
+        android:icon="@drawable/ic_mic"
+        android:title="@string/rec_start"
+        app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_recordings"
+        android:icon="@drawable/ic_headphones"
+        android:title="@string/recordings"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_paste"
         android:icon="@drawable/ic_paste"
         android:title="@string/paste"

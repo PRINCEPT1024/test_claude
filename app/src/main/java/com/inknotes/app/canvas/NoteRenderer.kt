@@ -127,6 +127,13 @@ class NoteRenderer {
 
     private val displayDesk: Int get() = if (darkPages) DarkInk.DESK else deskColor
 
+    /** Strokes shown faded: written later in a recording that is being replayed. */
+    var fadedStrokeIds: Set<String> = emptySet()
+
+    private fun faded(s: Stroke, color: Int): Int =
+        if (fadedStrokeIds.isNotEmpty() && s.id in fadedStrokeIds) ColorUtils.setAlphaComponent(color, (Color.alpha(color) * FADED_ALPHA).toInt())
+        else color
+
     /** Pages of the note's PDF, if it has one. */
     var pdfPages: PdfPages? = null
 
@@ -561,7 +568,7 @@ class NoteRenderer {
                 s.renderCache = AnchoredPath(img.x, img.y, img.width, img.height, it)
             }
         }
-        paintInk(canvas, s.tool, s.color, width, path)
+        paintInk(canvas, s.tool, faded(s, s.color), width, path)
     }
 
     // ---------------------------------------------------------------- ink
@@ -570,7 +577,7 @@ class NoteRenderer {
         if (s.pointCount == 0) return
         val path = (s.renderCache as? Path)
             ?: buildInkPath(s.tool, s.width, s.points, s.pointCount).also { s.renderCache = it }
-        paintInk(canvas, s.tool, inkColor(s.tool, s.color), s.width, path)
+        paintInk(canvas, s.tool, faded(s, inkColor(s.tool, s.color)), s.width, path)
     }
 
     /** Draws a stroke from raw packed (x, y, pressure) points, e.g. one still being written. */
@@ -853,5 +860,7 @@ class NoteRenderer {
         const val MAX_TEXT_WIDTH = 720f
         /** Widest PDF page bitmap (memory: 2048 × 2900 × 4 bytes ≈ 24 MB). */
         const val MAX_PDF_PX = 2048
+        /** Strength of ink not yet written at the replay position. */
+        private const val FADED_ALPHA = 0.18f
     }
 }

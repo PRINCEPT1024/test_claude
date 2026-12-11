@@ -26,6 +26,13 @@ object NoteSerializer {
             pdf.pages.forEachIndexed { i, p -> sizes[i * 2] = p.width; sizes[i * 2 + 1] = p.height }
             root.put("pdf", JSONObject().put("file", pdf.fileName).put("sizes", encodeFloats(sizes)))
         }
+        if (doc.recordings.isNotEmpty()) {
+            val recs = JSONArray()
+            for (r in doc.recordings) {
+                recs.put(JSONObject().put("id", r.id).put("file", r.fileName).put("start", r.startedAt).put("dur", r.durationMs))
+            }
+            root.put("recordings", recs)
+        }
 
         val images = JSONArray()
         for (img in doc.images) {
@@ -102,6 +109,7 @@ object NoteSerializer {
                 .put("width", s.width.toDouble())
                 .put("pts", encodeFloats(s.points))
             if (s.anchorId != null) o.put("anchor", s.anchorId)
+            s.audio?.let { o.put("rec", it.recordingId).put("recAt", it.atMs) }
             strokes.put(o)
         }
         root.put("strokes", strokes)
@@ -127,6 +135,14 @@ object NoteSerializer {
             val sizes = runCatching { decodeFloats(o.getString("sizes")) }.getOrNull()
             if (file.isNotEmpty() && !file.contains('/') && sizes != null && sizes.size >= 2) {
                 doc.pdf = PdfBacking(file, (0 until sizes.size / 2).map { PdfPageSize(sizes[it * 2], sizes[it * 2 + 1]) })
+            }
+        }
+        root.optJSONArray("recordings")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val file = o.optString("file", "")
+                if (file.isEmpty() || file.contains('/')) continue
+                doc.recordings += Recording(o.optString("id", file), file, o.optLong("start"), o.optLong("dur"))
             }
         }
         root.optJSONArray("images")?.let { arr ->
@@ -202,6 +218,7 @@ object NoteSerializer {
                     width = o.getDouble("width").toFloat(),
                     points = decodeFloats(o.getString("pts")),
                     anchorId = anchor,
+                    audio = if (o.has("rec")) AudioMark(o.getString("rec"), o.optLong("recAt")) else null,
                 )
             }
         }
