@@ -32,8 +32,10 @@
     <string name="nothing_to_paste">Nothing to paste</string>
     <string name="saved">Saved</string>
     <string name="spellcheck">Spelling &amp; auto-correct</string>
-    <string name="spellcheck_on">Spell check and auto-correct on. Misspelled words are underlined if the spell checker is on in Android settings (System › Languages › Spell checker).</string>
+    <string name="spellcheck_on">Spell check and auto-correct on</string>
     <string name="spellcheck_off">Spell check and auto-correct off</string>
+    <string name="spellchecker_off">Android\'s spell checker is off, so only common typos and capitals are fixed. Turn on Settings › System › Keyboard (or Languages) › Spell checker for full spell check.</string>
+    <string name="open_settings">Settings</string>
     <string name="keyboard_shortcuts">Keyboard shortcuts</string>
     <string name="shortcuts_edit">Editing</string>
     <string name="shortcuts_text">Text</string>

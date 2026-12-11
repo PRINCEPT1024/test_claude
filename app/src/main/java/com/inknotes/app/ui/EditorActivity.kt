@@ -50,6 +50,7 @@ import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
 import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
+import com.inknotes.app.text.AutoCorrector
 import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.canvas.ObjectClip
@@ -200,6 +201,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         ) { onTextStateChanged() }
         textController.editor.onPasteObject = { paste() }
         textController.editor.spellCheck = prefs.getBoolean(KEY_SPELLCHECK, true)
+        textController.editor.onSpellCheckerMissing = { showSpellCheckerOff() }
         clipboard.addPrimaryClipChangedListener(clipListener)
         onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
@@ -561,7 +563,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 val on = !textController.editor.spellCheck
                 textController.editor.spellCheck = on
                 prefs.edit().putBoolean(KEY_SPELLCHECK, on).apply()
-                Snackbar.make(canvasView, if (on) R.string.spellcheck_on else R.string.spellcheck_off, Snackbar.LENGTH_LONG).show()
+                if (on && !AutoCorrector.isSpellCheckerAvailable(this)) showSpellCheckerOff()
+                else Snackbar.make(canvasView, if (on) R.string.spellcheck_on else R.string.spellcheck_off, Snackbar.LENGTH_LONG).show()
                 invalidateOptionsMenu()
             }
             R.id.action_paste -> paste()
@@ -629,6 +632,24 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         canvasView.stylusOnly = enabled
         prefs.edit().putBoolean(KEY_STYLUS_ONLY, enabled).apply()
         invalidateOptionsMenu()
+    }
+
+    /**
+     * Android's spell checker is off: common typos and capitals are still fixed, but other
+     * misspellings can't be found. Offer the settings screen where it is switched on.
+     */
+    private fun showSpellCheckerOff() {
+        val intents = listOf(
+            Intent("android.settings.SPELL_CHECKER_SETTINGS"),
+            Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS),
+            Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        Snackbar.make(canvasView, R.string.spellchecker_off, 8000)
+            .setAction(R.string.open_settings) {
+                // Not every device has the spell-checker screen; fall back to wider ones.
+                intents.firstOrNull { runCatching { startActivity(it) }.isSuccess }
+            }
+            .show()
     }
 
     private fun showHeaderFooterDialog() {

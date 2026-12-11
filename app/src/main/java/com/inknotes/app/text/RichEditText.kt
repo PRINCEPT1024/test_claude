@@ -46,6 +46,7 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     private var inTextChange = false
     private var insertStart = -1
     private var insertEnd = -1
+    private var removedCount = 0
     /** True while the app itself edits the text for lists (so list rules don't re-run). */
     private var applyingList = false
     /** Paragraph whose checkbox a touch went down on (-1: none). */
@@ -61,6 +62,11 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
 
     /** Hardware-keyboard auto-correction (see [AutoCorrector]). */
     private val autoCorrector = AutoCorrector(this)
+
+    /** Called once when Android's spell checker is off, so spelling can only be partly checked. */
+    var onSpellCheckerMissing: (() -> Unit)?
+        get() = autoCorrector.onCheckerMissing
+        set(value) { autoCorrector.onCheckerMissing = value }
 
     /**
      * Spelling suggestions and auto-correction: the on-screen keyboard's, the system spell
@@ -102,6 +108,7 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 insertStart = start
                 insertEnd = start + count
+                removedCount = before
             }
 
             override fun afterTextChanged(s: Editable) {
@@ -116,7 +123,7 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
                 if (!loading && !applyingList && end > start && start >= 0 && s[end - 1] == '\n') {
                     TextLists.afterNewline(s, end - 1)?.let { e -> editForList(s, listOf(e)); listEdited = true }
                 }
-                if (!loading && !applyingList && !listEdited) autoCorrector.afterInsert(s, start, end)
+                if (!loading && !applyingList && !listEdited) autoCorrector.afterChange(s, start, removedCount, end - start)
                 ListDecor.decorate(s, paint)
                 inTextChange = false
                 if (!loading) onStyleStateChanged?.invoke()
@@ -153,7 +160,7 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (autoCorrector.onKeyDown(event)) return true
+        autoCorrector.noteKey(event)
         return super.onKeyDown(keyCode, event)
     }
 

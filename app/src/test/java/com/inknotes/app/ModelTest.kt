@@ -724,4 +724,35 @@ class ModelTest {
         assertTrue(AutoText.isSentenceStart("• n", 2))
         assertTrue(AutoText.isSentenceStart("☐ n", 2))
     }
+
+    @Test
+    fun autoTextQuickFixes() {
+        assertEquals("I", AutoText.quickFix("i", sentenceStart = false))
+        assertEquals("I'm", AutoText.quickFix("i'm", sentenceStart = false))
+        assertEquals("the", AutoText.quickFix("teh", sentenceStart = false))
+        assertEquals("The", AutoText.quickFix("teh", sentenceStart = true))
+        assertEquals("The", AutoText.quickFix("Teh", sentenceStart = false))
+        assertEquals("don't", AutoText.quickFix("dont", sentenceStart = false))
+        assertEquals("Hello", AutoText.quickFix("hello", sentenceStart = true))
+        assertEquals("hello", AutoText.quickFix("hello", sentenceStart = false))
+        // Real words are never in the typo list.
+        for (w in listOf("lets", "form", "whit", "fro", "the", "meeting")) assertFalse(w, w in AutoText.COMMON_TYPOS)
+        for ((k, v) in AutoText.COMMON_TYPOS) assertTrue(k, k != v.lowercase())
+    }
+
+    @Test
+    fun autoTextSafeFixes() {
+        assertEquals(1, AutoText.editDistance("recieve", "receive"))
+        assertEquals(1, AutoText.editDistance("helo", "hello"))
+        assertEquals(3, AutoText.editDistance("kitten", "sitting"))
+        assertTrue(AutoText.isSafeFix("helo", "hello"))
+        assertTrue(AutoText.isSafeFix("acommodate", "accommodate"))
+        assertFalse(AutoText.isSafeFix("xyzzy", "fizzy"))
+        assertFalse(AutoText.isSafeFix("ok", "of"))
+        assertFalse(AutoText.isSafeFix("alot", "a lot"))
+        assertTrue(AutoText.isNameOrAcronym("Selina", sentenceStart = false))
+        assertFalse(AutoText.isNameOrAcronym("Selina", sentenceStart = true))
+        assertTrue(AutoText.isNameOrAcronym("NASA", sentenceStart = true))
+        assertFalse(AutoText.isNameOrAcronym("helo", sentenceStart = false))
+    }
 }
