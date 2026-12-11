@@ -28,7 +28,7 @@ object MathDialog {
         context: Context,
         recognised: String,
         onInsertText: (String) -> Unit,
-        onInsertGraph: (MathEngine.Node, String, Boolean) -> Unit,
+        onInsertGraph: (MathEngine.Plot, String, Boolean) -> Unit,
     ) {
         val d = context.resources.displayMetrics.density
         val pad = (20 * d).toInt()

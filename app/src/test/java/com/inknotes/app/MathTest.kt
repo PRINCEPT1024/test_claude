@@ -86,9 +86,45 @@ class MathTest {
     }
 
     @Test
+    fun equationsInXAndYGraph() {
+        // Rearranged for y, whichever side y is on.
+        for (eq in listOf("2x + 5 = y", "y - 2x = 5", "-y = -2x - 5", "3y = 6x + 15", "y/2 = x + 2.5")) {
+            val r = MathEngine.solve(eq)
+            assertEquals(eq, "y = 2x + 5", r.answer)
+            assertTrue(eq, r.graph is MathEngine.Plot.Function)
+        }
+        val r = MathEngine.solve("2x + 3y = 6")
+        assertEquals("y = −(2/3)x + 2", r.answer)
+        assertTrue(r.steps.any { it.startsWith("Divide both sides by 3") })
+        assertEquals("y = 1 + sin(x)", MathEngine.solve("y - sin x = 1").answer)
+        // Not solvable for y: drawn as a curve.
+        val circle = MathEngine.solve("x^2 + y^2 = 25")
+        val plot = circle.graph
+        assertTrue(plot is MathEngine.Plot.Curve)
+        val pieces = MathEngine.contour(plot!!.node, -8.0, 8.0, -6.0, 6.0)
+        assertTrue(pieces.size > 50)
+        for (p in pieces) assertEquals(25.0, p[0] * p[0] + p[1] * p[1], 0.3)
+        val half = MathEngine.curveWindow(plot.node, 0.75)
+        assertTrue("$half", half in 6.0..10.0)
+        assertTrue(MathEngine.solve("xy = 1").graph is MathEngine.Plot.Curve)
+        // 1/x changes sign across its break at 0: that is not part of the curve.
+        val hyper = MathEngine.contour(MathEngine.parse("y - 1/x"), -2.0, 2.0, -2.0, 2.0, 41, 40)
+        assertTrue(hyper.none { it[0] * it[2] < 0 })
+    }
+
+    @Test
+    fun readsTimesSignAsX() {
+        assertEquals("y = 2x + 5", MathEngine.solve("y=2×+5").answer)
+        assertEquals("y = x\u00b2 + 1", MathEngine.solve("y = \u00d7\u00b2 + 1").answer)
+        assertEquals("y = 2x + 5", MathEngine.solve("y = 2x + 5,").answer)
+        assertEquals("= 12", MathEngine.solve("3 × 4").answer)
+        assertEquals("= 14", MathEngine.solve("2 × (3 + 4)").answer)
+    }
+
+    @Test
     fun rejectsNonsense() {
         assertTrue(runCatching { MathEngine.solve("2 + * 3") }.isFailure)
-        assertTrue(runCatching { MathEngine.solve("x + y = 3") }.isFailure)
+        assertTrue(runCatching { MathEngine.solve("a + b = 3") }.isFailure)
         assertTrue(runCatching { MathEngine.solve("(2 + 3") }.isFailure)
     }
 

@@ -385,21 +385,29 @@ FREE_FEATURES = [
          ]),
     dict(num="A9", title="Maths: solve, show working, graph and convert", group="free",
          where="Lasso a handwritten expression → <b>Smart</b> → <b>Solve maths</b>",
-         what="Write a sum, an equation, a function or a unit conversion by hand and get the answer with the "
-              "working shown.",
+         what="Write a sum, an equation, a graph equation such as y = 2x + 5, or a unit conversion by hand "
+              "and get the answer with the working shown.",
          how_to=[
              "Write the maths by hand, lasso it and choose <b>Smart → Solve maths</b>.",
              "The <b>Maths</b> window shows what was read. Fix it in the box if the recogniser got a symbol "
              "wrong; the answer updates as you type.",
              "Choose <b>Degrees</b> or <b>Radians</b> for trigonometry.",
-             "<b>Write answer</b> adds the result (and working) to the page next to your expression. "
-             "<b>Graph</b> draws functions of x as a picture on the page.",
+             "<b>Write answer</b> adds the answer to the page next to your expression.",
+             "<b>Graph</b> appears whenever there is something to draw: a function of x (<i>x² − 4</i>, "
+             "<i>f(x) = 2x + 1</i>) or any equation in x and y (<i>y = 2x + 5</i>, <i>2x + 3y = 6</i>, "
+             "<i>x² + y² = 25</i>). Tap it to add the graph to the page as a picture below your writing.",
          ],
          how_it_works=[
              "Arithmetic is simplified one step at a time, so you see the working (e.g. 12 × 4 + 3 → 48 + 3 → "
              "51). Answers are shown as fractions where exact, with the decimal alongside.",
              "Linear and quadratic equations are solved algebraically with each step shown "
              "(e.g. 2x + 3 = 11 → 2x = 8 → x = 4). Other equations are solved numerically.",
+             "Equations in x and y are rearranged for y with the steps shown, wherever y is written "
+             "(e.g. 2x + 3y = 6 → 3y = −2x + 6 → y = −(2/3)x + 2), then graphed. Equations that can’t be "
+             "rearranged that way, like circles (x² + y² = 25) or xy = 1, are drawn as the curve where both "
+             "sides are equal, on a square grid so circles look round, with the view zoomed to fit.",
+             "Handwriting recognition sometimes reads the letter x as a times sign (2×+5). The app spots "
+             "this: a × with nothing to multiply on one side is treated as x.",
              "Supported: + − × ÷, powers, brackets, √, π, e, factorial, sin cos tan and their inverses, "
              "log, ln, abs, exp.",
              "Conversions such as <i>5 km to miles</i> cover length, mass, volume, time, speed, area, "

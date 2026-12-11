@@ -978,14 +978,14 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         canvasView.commitTextBox(null, x, y, w, text, emptyList(), size, textColorDefault())
     }
 
-    private fun insertGraph(bounds: android.graphics.RectF, f: MathEngine.Node, caption: String, degrees: Boolean) {
+    private fun insertGraph(bounds: android.graphics.RectF, f: MathEngine.Plot, caption: String, degrees: Boolean) {
         val d = doc ?: return
-        val trig = Regex("sin|cos|tan").containsMatchIn(MathEngine.show(f))
+        val trig = Regex("sin|cos|tan").containsMatchIn(MathEngine.show(f.node))
         val range = if (degrees && trig) 360.0 else 10.0
         lifecycleScope.launch {
             val saved = withContext(Dispatchers.Default) {
                 runCatching {
-                    val bmp = GraphRenderer.render(f, caption, degrees, x0 = -range, x1 = range)
+                    val bmp = GraphRenderer.render(f, caption, degrees, x0In = -range, x1In = range)
                     val name = withContext(repo.dispatcher) { repo.saveImage(d.id, bmp) }
                     Triple(name, bmp.width, bmp.height).also { bmp.recycle() }
                 }.getOrNull()

@@ -11,19 +11,42 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** Draws y = f(x) on squared paper, with axes, grid numbers and a caption. */
+/**
+ * Draws y = f(x), or the curve where an equation in x and y holds, on squared paper, with axes,
+ * grid numbers and a caption.
+ */
 object GraphRenderer {
 
-    fun render(f: MathEngine.Node, caption: String, degrees: Boolean, w: Int = 1200, h: Int = 900, x0: Double = -10.0, x1: Double = 10.0): Bitmap {
+    /** [x0]..[x1] is the x range for a function; a curve chooses its own view. */
+    fun render(plot: MathEngine.Plot, caption: String, degrees: Boolean, w: Int = 1200, h: Int = 900, x0In: Double = -10.0, x1In: Double = 10.0): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.WHITE)
-        val segments = MathEngine.sample(f, x0, x1, 800, degrees)
-        val (y0, y1) = MathEngine.yRange(segments)
         val pad = 48f
         val top = 70f
         val plotW = w - 2 * pad
         val plotH = h - top - pad
+        val x0: Double
+        val x1: Double
+        val y0: Double
+        val y1: Double
+        var segments: List<List<Pair<Double, Double>>> = emptyList()
+        var pieces: List<DoubleArray> = emptyList()
+        when (plot) {
+            is MathEngine.Plot.Function -> {
+                x0 = x0In; x1 = x1In
+                segments = MathEngine.sample(plot.node, x0, x1, 800, degrees)
+                val r = MathEngine.yRange(segments)
+                y0 = r.first; y1 = r.second
+            }
+            is MathEngine.Plot.Curve -> {
+                // Same scale on both axes, so circles come out round.
+                val aspect = (plotH / plotW).toDouble()
+                val half = MathEngine.curveWindow(plot.node, aspect, degrees)
+                x0 = -half; x1 = half; y0 = -half * aspect; y1 = half * aspect
+                pieces = MathEngine.contour(plot.node, x0, x1, y0, y1, 360, (360 * aspect).toInt(), degrees)
+            }
+        }
         fun sx(x: Double) = (pad + (x - x0) / (x1 - x0) * plotW).toFloat()
         fun sy(y: Double) = (top + (y1 - y) / (y1 - y0) * plotH).toFloat()
 
@@ -56,6 +79,14 @@ object GraphRenderer {
                 val px = sx(x)
                 val py = sy(y).coerceIn(top - plotH, top + 2 * plotH)
                 if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            c.drawPath(path, curve)
+        }
+        if (pieces.isNotEmpty()) {
+            val path = Path()
+            for (p in pieces) {
+                path.moveTo(sx(p[0]), sy(p[1]))
+                path.lineTo(sx(p[2]), sy(p[3]))
             }
             c.drawPath(path, curve)
         }

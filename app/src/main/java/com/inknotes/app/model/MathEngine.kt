@@ -9,8 +9,9 @@ import kotlin.math.sqrt
 
 /**
  * Maths for handwritten (recognised) expressions: arithmetic worked step by step, linear and
- * quadratic equations solved with the working shown, other equations solved numerically, and
- * functions of x for graphing.
+ * quadratic equations solved with the working shown, other equations solved numerically,
+ * functions of x for graphing, and equations in x and y (rearranged for y when possible,
+ * otherwise drawn as a curve).
  */
 object MathEngine {
 
@@ -31,7 +32,7 @@ object MathEngine {
 
     /** What handwriting recognition tends to produce, turned into plain maths syntax. */
     fun normalize(raw: String): String {
-        var s = raw.trim()
+        var s = timesAsX(raw.trim())
         s = s.replace('×', '*').replace('·', '*').replace('∙', '*').replace('÷', '/')
             .replace('−', '-').replace('–', '-').replace('—', '-')
             .replace("²", "^2").replace("³", "^3").replace("√", "sqrt").replace("π", "pi")
@@ -44,7 +45,27 @@ object MathEngine {
         s = s.replace('X', 'x')
         // A trailing "=" or "= ?" asks for the value.
         s = Regex("=\\s*\\??\\s*$").replace(s, "")
+        // Stray punctuation after the last term ("y = 2x + 5,").
+        s = s.trimEnd().trimEnd(',', ';')
         return s.trim()
+    }
+
+    /**
+     * Handwriting recognition often reads the letter x as a times sign ("2×+5", "×²", "y=×").
+     * A × is only a times sign when there is something to multiply on both sides of it.
+     */
+    private fun timesAsX(s: String): String {
+        if ('×' !in s) return s
+        val sb = StringBuilder(s)
+        for (i in s.indices) {
+            if (s[i] != '×') continue
+            val prev = s.substring(0, i).trimEnd().lastOrNull()
+            val next = s.substring(i + 1).trimStart().firstOrNull()
+            val operandBefore = prev != null && (prev.isLetterOrDigit() || prev in ").!²³π")
+            val operandAfter = next != null && (next.isLetterOrDigit() || next in "(.√π")
+            if (!operandBefore || !operandAfter) sb.setCharAt(i, 'x')
+        }
+        return sb.toString()
     }
 
     private sealed class Tok {
@@ -398,7 +419,7 @@ object MathEngine {
 
     private val SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 
-    fun showPolynomial(p: DoubleArray, v: String): String {
+    fun showPolynomial(p: DoubleArray, v: String, fractions: Boolean = false): String {
         val sb = StringBuilder()
         for (i in degreeOf(p) downTo 0) {
             val c = p.getOrElse(i) { 0.0 }
@@ -406,7 +427,13 @@ object MathEngine {
             val neg = c < 0
             val mag = abs(c)
             if (sb.isEmpty()) { if (neg) sb.append("−") } else sb.append(if (neg) " − " else " + ")
-            val coef = if (i > 0 && abs(mag - 1.0) < 1e-12) "" else fmt(mag)
+            // Thirds and sevenths read better as fractions than as 0.333333.
+            val frac = if (fractions && fmt(mag).substringAfter('.', "").length > 4) fraction(mag) else null
+            val coef = when {
+                i > 0 && abs(mag - 1.0) < 1e-12 -> ""
+                frac != null -> if (i > 0) "($frac)" else frac
+                else -> fmt(mag)
+            }
             sb.append(coef)
             if (i >= 1) sb.append(v)
             if (i >= 2) i.toString().forEach { sb.append(SUPERSCRIPT[it - '0']) }
@@ -416,6 +443,17 @@ object MathEngine {
 
     // ------------------------------------------------------------------ results
 
+    /** What a graph shows. */
+    sealed class Plot {
+        abstract val node: Node
+
+        /** y = f(x), with [node] an expression in x. */
+        data class Function(override val node: Node) : Plot()
+
+        /** Every point where [node], an expression in x and y, is zero (circles, xy = 1, x = y²). */
+        data class Curve(override val node: Node) : Plot()
+    }
+
     class Result(
         /** The main answer, one line ("x = 4", "= 17"). */
         val answer: String,
@@ -423,8 +461,8 @@ object MathEngine {
         val steps: List<String>,
         /** What to write into the note. */
         val insertText: String,
-        /** The expression of x to graph, when there is one. */
-        val graph: Node? = null,
+        /** What to graph, when there is something to graph. */
+        val graph: Plot? = null,
     )
 
     /** Work out [raw] (recognised handwriting or typed). Throws [ParseException] if unreadable. */
@@ -463,7 +501,8 @@ object MathEngine {
             val ans = if (ok) "True" else "False: ${fmt(l)} ≠ ${fmt(r)}"
             return Result(ans, listOf(show(left) + " = " + show(right), "${fmt(l)} " + (if (ok) "=" else "≠") + " ${fmt(r)}"), ans)
         }
-        if (vars.size > 1) throw ParseException("Use one unknown (like x)")
+        if (vars == setOf("x", "y")) return xyEquation(left, right, degrees)
+        if (vars.size > 1) throw ParseException("Use one unknown (like x), or x and y for a graph")
         val v = vars.first()
         val start = show(left) + " = " + show(right)
         val poly = polynomial(diff, v, degrees)
@@ -484,7 +523,111 @@ object MathEngine {
         if (simplified != null && simplified != show(f)) steps += prefix + simplified
         val graphable = if (v == "x") f else substitute(f, v, Var("x"))
         val ans = prefix + (simplified ?: show(f))
-        return Result(ans, steps, ans, graph = graphable)
+        return Result(ans, steps, ans, graph = Plot.Function(graphable))
+    }
+
+    /**
+     * An equation in x and y. When y appears only as "a number times y" (2x + 3y = 6, 2x + 5 = y,
+     * y − sin x = 1) it is rearranged for y, step by step, and graphed as a function; anything else
+     * (x² + y² = 25, xy = 1) is graphed as the curve where both sides are equal.
+     */
+    private fun xyEquation(left: Node, right: Node, degrees: Boolean): Result {
+        val start = show(left) + " = " + show(right)
+        val diff = Bin('-', left, right)
+        val lin = linearIn(diff, "y", degrees)
+        if (lin == null || abs(lin.first) < 1e-12 || !lin.first.isFinite()) {
+            val steps = listOf(start, "An equation in x and y: the graph shows every point where both sides are equal")
+            return Result(start, steps, start, graph = Plot.Curve(diff))
+        }
+        // diff = c·y + rest = 0, so c·y = −rest and y = −rest ÷ c.
+        val (c, rest) = lin
+        val minusRest = simplify(rest?.let { Neg(it) } ?: Num(0.0))
+        val f = simplify(if (abs(c - 1) < 1e-12) minusRest else Bin('/', minusRest, Num(c)))
+        fun showX(n: Node) = polynomial(n, "x", degrees)?.let { showPolynomial(it, "x", fractions = true) } ?: show(n)
+        val ans = "y = " + showX(f)
+        val steps = arrayListOf(start)
+        when {
+            right is Var && variables(left).none { it == "y" } -> steps += "Swap the sides: $ans"
+            abs(c - 1) < 1e-12 -> steps += "Get y on its own: $ans"
+            else -> {
+                steps += "Get the y term on its own: ${showPolynomial(doubleArrayOf(0.0, c), "y")} = ${showX(minusRest)}"
+                steps += "Divide both sides by ${fmt(c)}: $ans"
+            }
+        }
+        if (steps.size == 2 && steps[1].endsWith(start)) steps.removeAt(1)
+        return Result(ans, steps, ans, graph = Plot.Function(f))
+    }
+
+    /**
+     * [n] as c·[v] + rest, where c is a number and rest has no [v] (null when it is 0);
+     * null when [v] appears any other way (v², x·v, sin v).
+     */
+    private fun linearIn(n: Node, v: String, degrees: Boolean): Pair<Double, Node?>? {
+        if (v !in variables(n)) return 0.0 to n
+        return when (n) {
+            is Var -> 1.0 to null
+            is Neg -> linearIn(n.a, v, degrees)?.let { (c, r) -> -c to r?.let { Neg(it) } }
+            is Bin -> when (n.op) {
+                '+', '-' -> {
+                    val a = linearIn(n.a, v, degrees) ?: return null
+                    val b = linearIn(n.b, v, degrees) ?: return null
+                    val ra = a.second
+                    val rb = b.second
+                    val r = when {
+                        rb == null -> ra
+                        ra == null -> if (n.op == '+') rb else Neg(rb)
+                        else -> Bin(n.op, ra, rb)
+                    }
+                    (if (n.op == '+') a.first + b.first else a.first - b.first) to r
+                }
+                '*' -> {
+                    val aConst = variables(n.a).isEmpty()
+                    if (!aConst && variables(n.b).isNotEmpty()) return null
+                    val k = eval(if (aConst) n.a else n.b, emptyMap(), degrees)
+                    val other = if (aConst) n.b else n.a
+                    linearIn(other, v, degrees)?.let { (c, r) ->
+                        k * c to r?.let { if (aConst) Bin('*', n.a, it) else Bin('*', it, n.b) }
+                    }
+                }
+                '/' -> {
+                    if (variables(n.b).isNotEmpty()) return null
+                    val k = eval(n.b, emptyMap(), degrees)
+                    linearIn(n.a, v, degrees)?.let { (c, r) -> c / k to r?.let { Bin('/', it, n.b) } }
+                }
+                else -> null
+            }
+            else -> null
+        }
+    }
+
+    /** Tidy what rearranging leaves behind: −(−a), a − 0, 0 + a, a ÷ 1. */
+    private fun simplify(n: Node): Node = when (n) {
+        is Neg -> when (val a = simplify(n.a)) {
+            is Neg -> a.a
+            is Num -> Num(-a.v)
+            is Bin -> if (a.op == '-') Bin('-', a.b, a.a) else Neg(a)
+            else -> Neg(a)
+        }
+        is Bin -> {
+            val a = simplify(n.a)
+            val b = simplify(n.b)
+            fun zero(x: Node) = x is Num && x.v == 0.0
+            fun one(x: Node) = x is Num && x.v == 1.0
+            when {
+                n.op == '+' && zero(b) -> a
+                n.op == '+' && zero(a) -> b
+                n.op == '-' && zero(b) -> a
+                n.op == '-' && zero(a) -> simplify(Neg(b))
+                n.op == '+' && b is Neg -> Bin('-', a, b.a)
+                n.op == '-' && b is Neg -> Bin('+', a, b.a)
+                n.op == '*' && one(a) -> b
+                (n.op == '*' || n.op == '/') && one(b) -> a
+                else -> Bin(n.op, a, b)
+            }
+        }
+        is Fn -> Fn(n.name, simplify(n.a))
+        is Fact -> Fact(simplify(n.a))
+        else -> n
     }
 
     private fun substitute(n: Node, from: String, to: Node): Node = when (n) {
@@ -681,6 +824,79 @@ object MathEngine {
         if (lo > 0 && lo < (hi - lo) * 0.5) lo = -(hi - lo) * 0.05
         if (hi < 0 && -hi < (hi - lo) * 0.5) hi = (hi - lo) * 0.05
         return lo to hi
+    }
+
+    /**
+     * Line pieces (x1, y1, x2, y2) of the curve [f](x, y) = 0 inside the box, found cell by cell
+     * (marching squares). Sign changes across a break in [f] (like 1/x at 0) are not drawn.
+     */
+    fun contour(
+        f: Node, x0: Double, x1: Double, y0: Double, y1: Double,
+        nx: Int = 240, ny: Int = 180, degrees: Boolean = false,
+    ): List<DoubleArray> {
+        fun px(i: Int) = x0 + (x1 - x0) * i / nx
+        fun py(j: Int) = y0 + (y1 - y0) * j / ny
+        fun value(x: Double, y: Double) = eval(f, mapOf("x" to x, "y" to y), degrees)
+        val v = Array(ny + 1) { j -> DoubleArray(nx + 1) { i -> value(px(i), py(j)) } }
+        val out = ArrayList<DoubleArray>()
+        val pts = ArrayList<DoubleArray>(4)
+        for (j in 0 until ny) for (i in 0 until nx) {
+            // Corners: a bottom-left, b bottom-right, c top-right, d top-left.
+            val a = v[j][i]; val b = v[j][i + 1]; val c = v[j + 1][i + 1]; val d = v[j + 1][i]
+            if (!(a.isFinite() && b.isFinite() && c.isFinite() && d.isFinite())) continue
+            pts.clear()
+            fun edge(p: Double, q: Double, xa: Double, ya: Double, xb: Double, yb: Double) {
+                if ((p > 0) == (q > 0)) return
+                val t = p / (p - q)
+                val x = xa + (xb - xa) * t
+                val y = ya + (yb - ya) * t
+                val at = value(x, y)
+                if (!at.isFinite() || abs(at) > 0.5 * (abs(p) + abs(q))) return
+                pts += doubleArrayOf(x, y)
+            }
+            val xl = px(i); val xr = px(i + 1); val yb = py(j); val yt = py(j + 1)
+            edge(a, b, xl, yb, xr, yb) // bottom
+            edge(b, c, xr, yb, xr, yt) // right
+            edge(c, d, xr, yt, xl, yt) // top
+            edge(d, a, xl, yt, xl, yb) // left
+            when (pts.size) {
+                2 -> out += doubleArrayOf(pts[0][0], pts[0][1], pts[1][0], pts[1][1])
+                4 -> {
+                    // A saddle: the centre decides which corners are joined.
+                    val centre = value((xl + xr) / 2, (yb + yt) / 2)
+                    val (p, q, r, s) = pts
+                    if ((centre > 0) == (a > 0)) {
+                        out += doubleArrayOf(p[0], p[1], q[0], q[1]) // cut off corner b
+                        out += doubleArrayOf(r[0], r[1], s[0], s[1]) // cut off corner d
+                    } else {
+                        out += doubleArrayOf(p[0], p[1], s[0], s[1]) // cut off corner a
+                        out += doubleArrayOf(q[0], q[1], r[0], r[1]) // cut off corner c
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Half the width of a view, centred on the origin, that shows the curve [f] = 0 for a plot
+     * [aspect] (height ÷ width) times as tall as it is wide: zoomed in around small closed curves,
+     * out for large ones.
+     */
+    fun curveWindow(f: Node, aspect: Double, degrees: Boolean = false): Double {
+        for (half in doubleArrayOf(10.0, 100.0, 1000.0, 1.0)) {
+            val segs = contour(f, -half, half, -half * aspect, half * aspect, 120, 90, degrees)
+            if (segs.isEmpty()) continue
+            var mx = 0.0
+            var my = 0.0
+            for (s in segs) {
+                mx = max(mx, max(abs(s[0]), abs(s[2])))
+                my = max(my, max(abs(s[1]), abs(s[3])))
+            }
+            val needed = max(mx, my / aspect) * 1.25
+            return if (needed >= half) half else max(needed, half / 50)
+        }
+        return 10.0
     }
 
     /** Round grid spacing (1, 2 or 5 × a power of ten) for about [count] lines over [span]. */
