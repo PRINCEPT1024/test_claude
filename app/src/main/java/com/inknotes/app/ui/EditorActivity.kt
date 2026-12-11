@@ -68,6 +68,7 @@ import com.inknotes.app.model.ImageItem
 import com.inknotes.app.canvas.ObjectClip
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.data.PdfPageCache
+import com.inknotes.app.export.NoteShare
 import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.InkLines
 import com.inknotes.app.model.MathEngine
