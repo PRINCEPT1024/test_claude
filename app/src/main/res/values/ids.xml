@@ -4,4 +4,6 @@
     <item name="chip_all" type="id" />
     <item name="chip_recent" type="id" />
     <item name="chip_favorites" type="id" />
+    <item name="math_deg" type="id" />
+    <item name="math_rad" type="id" />
 </resources>

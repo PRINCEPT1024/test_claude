@@ -26,6 +26,7 @@ object NoteSerializer {
             pdf.pages.forEachIndexed { i, p -> sizes[i * 2] = p.width; sizes[i * 2 + 1] = p.height }
             root.put("pdf", JSONObject().put("file", pdf.fileName).put("sizes", encodeFloats(sizes)))
         }
+        if (doc.inkText.isNotEmpty()) root.put("inkText", doc.inkText).put("inkTextKey", doc.inkTextKey)
         if (doc.recordings.isNotEmpty()) {
             val recs = JSONArray()
             for (r in doc.recordings) {
@@ -137,6 +138,8 @@ object NoteSerializer {
                 doc.pdf = PdfBacking(file, (0 until sizes.size / 2).map { PdfPageSize(sizes[it * 2], sizes[it * 2 + 1]) })
             }
         }
+        doc.inkText = root.optString("inkText", "")
+        doc.inkTextKey = root.optString("inkTextKey", "")
         root.optJSONArray("recordings")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -285,7 +288,7 @@ object NoteSerializer {
         .put("title", doc.title)
         .put("createdAt", doc.createdAt)
         .put("updatedAt", doc.updatedAt)
-        .put("text", NoteSearch.indexText(doc))
+        .put("text", NoteSearch.indexText(doc, doc.inkText))
         .toString()
 
     fun encodeFloats(values: FloatArray): String {

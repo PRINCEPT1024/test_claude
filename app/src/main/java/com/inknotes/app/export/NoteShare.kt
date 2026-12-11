@@ -54,11 +54,11 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
             }
             Format.MARKDOWN -> {
                 val f = File(shareDir, name("md"))
-                val md = if (docs.size == 1) MarkdownExport.note(docs[0], pictureLabel = pictureLabel)
+                val md = if (docs.size == 1) MarkdownExport.note(docs[0], extra = docs[0].inkText, pictureLabel = pictureLabel)
                 else buildString {
                     append("# ").append(title.trim()).append("\n\n")
                     for (d in docs) {
-                        val body = MarkdownExport.note(d, includeTitle = false, pictureLabel = pictureLabel).trim()
+                        val body = MarkdownExport.note(d, extra = d.inkText, includeTitle = false, pictureLabel = pictureLabel).trim()
                         append("## ").append(d.title.ifBlank { untitled }.trim()).append("\n\n")
                         if (body.isNotEmpty()) append(body).append("\n\n")
                     }
@@ -91,7 +91,7 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
                             bmp.compress(Bitmap.CompressFormat.JPEG, 82, bytes)
                             pages += Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
                         }
-                        val text = MarkdownExport.note(src.doc, includeTitle = false, pictureLabel = pictureLabel)
+                        val text = MarkdownExport.note(src.doc, extra = src.doc.inkText, includeTitle = false, pictureLabel = pictureLabel)
                         notes += WebExport.Note(src.doc.title.ifBlank { untitled }, pages, text)
                     }
                 }

@@ -290,6 +290,10 @@ class NoteDocument(
     /** The PDF this note was imported from (its pages are drawn under the writing), if any. */
     var pdf: PdfBacking? = null
 
+    /** Handwriting read as text (for search), and [InkLines.key] of the ink it was read from. */
+    var inkText: String = ""
+    var inkTextKey: String = ""
+
     /** Audio recorded while writing, oldest first. */
     val recordings: MutableList<Recording> = mutableListOf()
 
@@ -345,6 +349,8 @@ class NoteDocument(
         it.pageHeader = pageHeader.copy()
         it.pdf = pdf
         it.recordings += recordings
+        it.inkText = inkText
+        it.inkTextKey = inkTextKey
     }
 
     val isEmpty: Boolean

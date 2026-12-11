@@ -220,6 +220,18 @@
             android:textAllCaps="false"
             android:visibility="gone" />
 
+        <!-- Handwriting to text, maths, smart ink. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/lasso_more"
+            style="@style/Widget.Material3.Button.TonalButton.Icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:text="@string/lasso_smart"
+            android:textAllCaps="false"
+            android:visibility="gone"
+            app:icon="@drawable/ic_magic" />
+
         <com.google.android.material.slider.Slider
             android:id="@+id/size_slider"
             android:layout_width="0dp"

@@ -303,4 +303,25 @@
     <string name="audio_tap_hint">Tap writing made while recording to hear that moment</string>
     <string name="delete_recording_title">Delete recording?</string>
     <string name="delete_recording_message">The audio is removed. Your writing stays.</string>
+
+    <!-- Handwriting recognition and maths -->
+    <string name="lasso_smart">Smart</string>
+    <string name="hw_to_text">Convert to typed text</string>
+    <string name="hw_copy_text">Copy as text</string>
+    <string name="hw_copied">Copied: %1$s</string>
+    <string name="hw_downloading">Downloading handwriting recognition (one time, about 20 MB)…</string>
+    <string name="hw_download_failed">Couldn’t download handwriting recognition. Check your connection and try again.</string>
+    <string name="hw_nothing">Couldn’t read that handwriting</string>
+    <string name="math_solve">Solve maths</string>
+    <string name="math_title">Maths</string>
+    <string name="math_input_hint">What was read (fix it if needed)</string>
+    <string name="math_degrees">Degrees</string>
+    <string name="math_radians">Radians</string>
+    <string name="math_working">Working:</string>
+    <string name="math_unreadable">Can’t work that out</string>
+    <string name="math_help">Try a sum (12 × 4 + 3), an equation (2x + 3 = 11), a function to graph (y = x² − 4) or a conversion (5 km to miles).</string>
+    <string name="math_insert">Write answer</string>
+    <string name="math_graph">Graph</string>
+    <string name="math_graph_failed">Couldn’t draw the graph</string>
+    <string name="close">Close</string>
 </resources>

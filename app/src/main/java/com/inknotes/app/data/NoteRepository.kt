@@ -153,6 +153,27 @@ class NoteRepository private constructor(context: Context) {
     fun pdfFile(noteId: String, fileName: String) = File(File(noteDir(noteId), "pdf"), fileName)
     fun audioFile(noteId: String, fileName: String) = File(File(noteDir(noteId), "audio"), fileName)
 
+    /**
+     * Store handwriting read as text, if the note's ink is still what was read ([key]).
+     * Call on [dispatcher].
+     */
+    fun saveInkText(noteId: String, key: String, text: String) {
+        val doc = load(noteId) ?: return
+        if (com.inknotes.app.model.InkLines.key(doc) != key) return
+        doc.inkText = text
+        doc.inkTextKey = key
+        val dir = noteDir(noteId)
+        writeAtomically(File(dir, "note.json"), NoteSerializer.toJson(doc))
+        writeAtomically(File(dir, "meta.json"), NoteSerializer.metaJson(doc))
+    }
+
+    /** Save a picture made in the app (a graph) into a note; returns its file name. */
+    fun saveImage(noteId: String, bitmap: Bitmap): String {
+        val name = "${newId()}.png"
+        FileOutputStream(File(imagesDir(noteId).apply { mkdirs() }, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return name
+    }
+
     /** Delete a recording's file (call on [dispatcher]). */
     fun deleteAudio(noteId: String, fileName: String) { audioFile(noteId, fileName).delete() }
 

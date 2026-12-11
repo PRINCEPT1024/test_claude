@@ -1981,6 +1981,47 @@ class NoteCanvasView @JvmOverloads constructor(
         listener?.onLassoSelectionChanged(false)
     }
 
+    /** The lassoed ink in page coordinates (for recognition). */
+    fun lassoPageStrokes(): List<Stroke> = lassoStrokes.map { it.page }
+
+    /** Bounds of the lassoed ink in page coordinates. */
+    fun lassoPageBounds(): RectF = RectF(lassoBounds)
+
+    /** Replace the lassoed handwriting with typed [text] where it was (one undo step). */
+    fun replaceLassoWithText(text: String, size: Float, color: Int) {
+        val d = document ?: return
+        if (lassoIds.isEmpty() || text.isBlank()) return
+        cancelGesture()
+        val ids = lassoIds
+        val left = lassoBounds.left
+        val top = lassoBounds.top
+        pushUndo()
+        d.strokes.removeAll { it.id in ids }
+        clearLassoSelection()
+        val probe = TextItem(newId(), 0f, 0f, NoteRenderer.MAX_TEXT_WIDTH, text, color, size, emptyList())
+        val maxW = if (d.layout.isPaged) max(160f, d.layout.width - 2 * PageLayout.PAGE_MARGIN) else NoteRenderer.MAX_TEXT_WIDTH
+        val w = min(renderer.naturalTextWidth(probe) + 1f, maxW).coerceAtLeast(size)
+        val x = if (d.layout.isPaged) left.coerceIn(0f, max(0f, d.layout.width - w)) else left
+        val item = TextItem(newId(), x, top, w, text, color, size, emptyList(), pinned = false, z = d.topZ())
+        d.texts += item
+        selectedId = item.id
+        changed()
+    }
+
+    /** Insert a picture at a page position and width (e.g. a graph beside the sum it plots). */
+    fun addImageAt(fileName: String, pixelWidth: Int, pixelHeight: Int, x: Float, y: Float, width: Float) {
+        val d = document ?: return
+        cancelGesture()
+        pushUndo()
+        val h = width * pixelHeight / max(1, pixelWidth)
+        var px = x
+        if (d.layout.isPaged) px = px.coerceIn(0f, max(0f, d.layout.width - width))
+        val img = ImageItem(newId(), fileName, px, y, width, h, pinned = false, z = d.topZ())
+        d.images += img
+        selectedId = img.id
+        changed(rebuildBase = false)
+    }
+
     /** Remove the lassoed ink. */
     fun deleteLassoSelection() {
         val d = document ?: return

@@ -57,6 +57,10 @@ import com.inknotes.app.canvas.ObjectClip
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.data.PdfPageCache
 import com.inknotes.app.export.PdfExporter
+import com.inknotes.app.model.InkLines
+import com.inknotes.app.model.MathEngine
+import com.inknotes.app.recognition.HandwritingRecognizer
+import com.inknotes.app.text.RichText
 import com.inknotes.app.model.PageBackground
 import com.inknotes.app.model.LineStyle
 import com.inknotes.app.model.PageLayout
@@ -101,6 +105,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private lateinit var lassoCopy: MaterialButton
     private lateinit var lassoDuplicate: MaterialButton
     private lateinit var lassoDelete: MaterialButton
+    private lateinit var lassoMore: MaterialButton
     private lateinit var textController: TextEditingController
     private lateinit var audio: AudioController
 
@@ -349,6 +354,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         lassoCopy.isVisible = lassoSelected
         lassoDuplicate.isVisible = lassoSelected
         lassoDelete.isVisible = lassoSelected
+        lassoMore.isVisible = lassoSelected
 
         val (from, to, value) = when {
             shape != null -> Triple(1f, 24f, shape.style.outlineWidth)
@@ -654,6 +660,131 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onLayoutChanged(layout: PageLayout) {
         invalidateOptionsMenu()
+    }
+
+    // ------------------------------------------------------------------ handwriting
+
+    /** Lassoed ink: convert to text, copy as text, or solve as maths. */
+    private fun showSmartInkMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, R.string.hw_to_text)
+            menu.add(0, 2, 1, R.string.hw_copy_text)
+            menu.add(0, 3, 2, R.string.math_solve)
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    1 -> recognizeLasso { text -> convertLassoToText(text) }
+                    2 -> recognizeLasso { text ->
+                        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text)) }
+                        Snackbar.make(canvasView, getString(R.string.hw_copied, text.take(60)), Snackbar.LENGTH_LONG).show()
+                    }
+                    3 -> recognizeLasso { text -> showMath(text) }
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    /** Read the lassoed handwriting (downloading the recognition model the first time). */
+    private fun recognizeLasso(onText: (String) -> Unit) {
+        val strokes = canvasView.lassoPageStrokes()
+        if (strokes.isEmpty()) return
+        lifecycleScope.launch {
+            if (!HandwritingRecognizer.isReady()) {
+                val bar = Snackbar.make(canvasView, R.string.hw_downloading, Snackbar.LENGTH_INDEFINITE)
+                bar.show()
+                val ok = HandwritingRecognizer.download(wifiOnly = false)
+                bar.dismiss()
+                if (!ok) {
+                    Snackbar.make(canvasView, R.string.hw_download_failed, Snackbar.LENGTH_LONG).show()
+                    return@launch
+                }
+            }
+            val text = HandwritingRecognizer.recognize(strokes)
+            if (text.isBlank()) Snackbar.make(canvasView, R.string.hw_nothing, Snackbar.LENGTH_LONG).show()
+            else onText(text)
+        }
+    }
+
+    private fun convertLassoToText(text: String) {
+        val strokes = canvasView.lassoPageStrokes()
+        val lines = InkLines.group(strokes)
+        val lineH = lines.map { it.height }.sorted().getOrElse(lines.size / 2) { 24f }
+        val size = InkLines.textSizeFor(lineH, RichText.SIZES.map { it.toFloat() })
+        val ink = strokes.firstOrNull { !it.tool.isHighlighter }?.color ?: textColorDefault()
+        canvasView.replaceLassoWithText(text, size, ink or 0xFF000000.toInt())
+    }
+
+    private fun textColorDefault(): Int = 0xFF212121.toInt()
+
+    private fun showMath(text: String) {
+        val bounds = canvasView.lassoPageBounds()
+        MathDialog.show(
+            this, text,
+            onInsertText = { answer -> insertTextBeside(bounds, answer) },
+            onInsertGraph = { f, caption, degrees -> insertGraph(bounds, f, caption, degrees) },
+        )
+    }
+
+    /** Write [text] to the right of [bounds] (or under it when there's no room). */
+    private fun insertTextBeside(bounds: android.graphics.RectF, text: String) {
+        val d = doc ?: return
+        val size = InkLines.textSizeFor(bounds.height(), RichText.SIZES.map { it.toFloat() }).coerceAtMost(32f)
+        val probe = TextItem("probe", 0f, 0f, NoteRenderer.MAX_TEXT_WIDTH, text, textColorDefault(), size)
+        val w = canvasView.naturalTextWidth(probe) + 1f
+        var x = bounds.right + 16f
+        var y = bounds.centerY() - size * 0.7f
+        if (d.layout.isPaged && x + w > d.layout.width) { x = bounds.left; y = bounds.bottom + 12f }
+        canvasView.clearLassoSelection()
+        canvasView.commitTextBox(null, x, y, w, text, emptyList(), size, textColorDefault())
+    }
+
+    private fun insertGraph(bounds: android.graphics.RectF, f: MathEngine.Node, caption: String, degrees: Boolean) {
+        val d = doc ?: return
+        val trig = Regex("sin|cos|tan").containsMatchIn(MathEngine.show(f))
+        val range = if (degrees && trig) 360.0 else 10.0
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.Default) {
+                runCatching {
+                    val bmp = GraphRenderer.render(f, caption, degrees, x0 = -range, x1 = range)
+                    val name = withContext(repo.dispatcher) { repo.saveImage(d.id, bmp) }
+                    Triple(name, bmp.width, bmp.height).also { bmp.recycle() }
+                }.getOrNull()
+            }
+            if (saved == null) {
+                Snackbar.make(canvasView, R.string.math_graph_failed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val width = if (d.layout.isPaged) minOf(480f, d.layout.width - 2 * PageLayout.PAGE_MARGIN) else 480f
+            canvasView.clearLassoSelection()
+            canvasView.addImageAt(saved.first, saved.second, saved.third, bounds.left, bounds.bottom + 16f, width)
+        }
+    }
+
+    /**
+     * Read the note's handwriting in the background so search can find it. Runs when the
+     * editor pauses, only if the ink changed and the recognition model is on the device.
+     */
+    private fun indexHandwriting() {
+        val d = doc ?: return
+        val key = InkLines.key(d)
+        if (key == d.inkTextKey) return
+        val strokes = HandwritingRecognizer.pageStrokes(d)
+        val id = d.id
+        if (strokes.isEmpty() && d.inkText.isEmpty()) return
+        repo.appScope.launch {
+            // The model downloads once, on Wi-Fi, the first time a note has handwriting.
+            if (strokes.isNotEmpty() && !HandwritingRecognizer.download(wifiOnly = true)) return@launch
+            val text = if (strokes.isEmpty()) "" else HandwritingRecognizer.recognize(strokes)
+            repo.saveInkText(id, key, text)
+            withContext(Dispatchers.Main) {
+                val cur = doc
+                if (cur != null && cur.id == id && InkLines.key(cur) == key) {
+                    cur.inkText = text
+                    cur.inkTextKey = key
+                }
+            }
+        }
     }
 
     private fun shareNote() {
@@ -1207,6 +1338,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         lassoCopy.setOnClickListener { copySelection() }
         lassoDuplicate = findViewById(R.id.lasso_duplicate)
         lassoDelete = findViewById(R.id.lasso_delete)
+        lassoMore = findViewById(R.id.lasso_more)
+        lassoMore.setOnClickListener { showSmartInkMenu(it) }
         lassoDuplicate.setOnClickListener { canvasView.duplicateLassoSelection() }
         lassoDelete.setOnClickListener { canvasView.deleteLassoSelection() }
     }
@@ -1329,6 +1462,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         textController.finish()
         autosaveJob?.cancel()
         save()
+        indexHandwriting()
     }
 
     override fun onDestroy() {
