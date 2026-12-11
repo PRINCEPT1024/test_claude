@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="chip_notebooks" type="id" />
+    <item name="chip_all" type="id" />
+    <item name="chip_recent" type="id" />
+    <item name="chip_favorites" type="id" />
+</resources>

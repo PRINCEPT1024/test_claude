@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
+import com.inknotes.app.model.BackupArchive
+import com.inknotes.app.model.Library
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.NoteSummary
@@ -16,6 +18,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.Executors
 import kotlin.math.max
 
@@ -32,7 +36,10 @@ import kotlin.math.max
  */
 class NoteRepository private constructor(context: Context) {
 
+    private val filesDir: File = context.filesDir
     private val root = File(context.filesDir, "notes").apply { mkdirs() }
+    private val libraryFile = File(context.filesDir, "library.json")
+    private var libraryCache: Library? = null
     /** Copied pictures are kept here, so they can be pasted even after the original is gone. */
     private val clipDir = File(context.filesDir, "clipboard")
     private val resolver = context.contentResolver
@@ -59,6 +66,8 @@ class NoteRepository private constructor(context: Context) {
                     title = o.optString("title", ""),
                     updatedAt = o.optLong("updatedAt"),
                     thumbnailPath = if (thumb.exists()) thumb.absolutePath else null,
+                    createdAt = o.optLong("createdAt", o.optLong("updatedAt")),
+                    text = o.optString("text", ""),
                 )
             }.getOrNull()
         }.sortedByDescending { it.updatedAt }
@@ -90,6 +99,47 @@ class NoteRepository private constructor(context: Context) {
 
     fun delete(id: String) {
         noteDir(id).deleteRecursively()
+        updateLibrary { it.notes.remove(id) }
+    }
+
+    // ------------------------------------------------------------------ library
+
+    /** Notebooks, sections, tags and favourites (call on [dispatcher]). */
+    fun library(): Library = libraryCache ?: run {
+        val l = if (libraryFile.exists()) Library.fromJson(libraryFile.readText()) else Library()
+        libraryCache = l
+        l
+    }
+
+    /** Change the library and save it (call on [dispatcher]). */
+    fun updateLibrary(change: (Library) -> Unit) {
+        val l = library()
+        change(l)
+        writeAtomically(libraryFile, l.toJson())
+    }
+
+    fun markOpened(id: String) = updateLibrary { it.markOpened(id, System.currentTimeMillis()) }
+
+    // ------------------------------------------------------------------ backup
+
+    /** Write a backup of every note and the library to [out]; returns the number of notes. */
+    fun writeBackup(out: OutputStream): Int = BackupArchive.write(root, library().toJson(), out)
+
+    /** Most recent change to any note or to the library (to skip backups with nothing new). */
+    fun lastChangeTime(): Long {
+        var t = if (libraryFile.exists()) libraryFile.lastModified() else 0L
+        root.listFiles { f -> f.isDirectory }?.forEach { d ->
+            val m = File(d, "meta.json")
+            if (m.exists()) t = max(t, m.lastModified())
+        }
+        return t
+    }
+
+    /** Restore a backup: adds missing notes, replaces older copies, merges the library. */
+    fun restoreBackup(input: InputStream): BackupArchive.Result {
+        val r = BackupArchive.restore(input, root, File(filesDir, "restore-tmp"))
+        r.libraryJson?.let { json -> updateLibrary { it.mergeFrom(Library.fromJson(json)) } }
+        return r
     }
 
     /** Remove picture files no longer referenced by the note (call when the editor closes). */

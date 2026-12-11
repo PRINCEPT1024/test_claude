@@ -367,4 +367,7 @@ data class NoteSummary(
     val title: String,
     val updatedAt: Long,
     val thumbnailPath: String?,
+    val createdAt: Long = updatedAt,
+    /** Typed (and recognised) words, for search. */
+    val text: String = "",
 )

@@ -3,6 +3,34 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
+        android:id="@+id/action_search"
+        android:icon="@drawable/ic_search"
+        android:title="@string/search"
+        app:actionViewClass="androidx.appcompat.widget.SearchView"
+        app:showAsAction="always|collapseActionView" />
+
+    <item
+        android:id="@+id/action_new_folder"
+        android:icon="@drawable/ic_folder_add"
+        android:title="@string/new_notebook"
+        app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_backup"
+        android:title="@string/backup_now"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_auto_backup"
+        android:title="@string/auto_backup"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_restore"
+        android:title="@string/restore_backup"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_theme"
         android:title="@string/theme"
         app:showAsAction="never" />

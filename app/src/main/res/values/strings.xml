@@ -185,4 +185,73 @@
     <string name="crop_hint">Drag the corners or edges to choose what to keep. Drag across the picture to start again.</string>
     <string name="crop_freehand_hint">Draw an outline around the part to keep. It closes by itself when you lift the pen.</string>
     <string name="shape_needs_outline_or_fill">A shape needs an outline or a fill, or it would be invisible</string>
+
+    <!-- Library -->
+    <string name="view_notebooks">Notebooks</string>
+    <string name="view_all">All notes</string>
+    <string name="view_recent">Recent</string>
+    <string name="view_favorites">Favourites</string>
+    <string name="header_notebooks">Notebooks</string>
+    <string name="header_sections">Sections</string>
+    <string name="header_notes">Notes</string>
+    <string name="empty_folder">Nothing here yet.\nTap “New note” to add a note to this notebook.</string>
+    <string name="empty_recent">Notes you open show up here.</string>
+    <string name="empty_favorites">Tap the ☆ on a note to keep it here.</string>
+    <string name="opened_at">Opened %s</string>
+    <string name="back">Back</string>
+    <string name="search">Search</string>
+    <string name="search_hint">Search notes, or #tag</string>
+    <string name="search_none">No notes match.</string>
+    <plurals name="search_results">
+        <item quantity="one">%d note found</item>
+        <item quantity="other">%d notes found</item>
+    </plurals>
+    <plurals name="note_count">
+        <item quantity="one">%d note</item>
+        <item quantity="other">%d notes</item>
+    </plurals>
+    <plurals name="section_count">
+        <item quantity="one">%d section</item>
+        <item quantity="other">%d sections</item>
+    </plurals>
+    <string name="move_to">Move to notebook…</string>
+    <string name="no_notebook">No notebook</string>
+    <string name="edit_tags">Tags…</string>
+    <string name="tags_hint">e.g. exam, chapter 3</string>
+    <string name="favorite">Add to favourites</string>
+    <string name="unfavorite">Remove from favourites</string>
+    <string name="new_notebook">New notebook</string>
+    <string name="new_section">New section</string>
+    <string name="edit_notebook">Rename &amp; cover…</string>
+    <string name="notebook_name">Notebook name, e.g. Biology</string>
+    <string name="section_name">Section name, e.g. Week 3</string>
+    <string name="untitled_notebook">Untitled notebook</string>
+    <string name="untitled_section">Untitled section</string>
+    <string name="cover_colour">Cover colour</string>
+    <string name="delete_folder_q">Delete “%s”?</string>
+    <string name="delete_folder_msg">Its notes and sections are kept and move up a level.</string>
+
+    <!-- Backup -->
+    <string name="backup_now">Back up now…</string>
+    <string name="auto_backup">Automatic backup…</string>
+    <string name="restore_backup">Restore from backup…</string>
+    <plurals name="backup_done">
+        <item quantity="one">Backed up %d note</item>
+        <item quantity="other">Backed up %d notes</item>
+    </plurals>
+    <string name="backup_failed">Backup failed: %s</string>
+    <string name="auto_backup_off_msg">InkNotes can keep a backup of all your notebooks up to date every day.\n\nChoose where to keep it. To keep it in Google Drive, pick “Drive” in the file picker that opens.</string>
+    <string name="choose_backup_file">Choose backup file</string>
+    <string name="auto_backup_on_msg">Automatic backup is on (%s)</string>
+    <string name="auto_backup_status">Backing up daily to “%1$s”.\nLast backup: %2$s</string>
+    <string name="backup_pending">waiting for the first one</string>
+    <string name="backup_last_error">The last attempt failed: %s</string>
+    <string name="turn_off">Turn off</string>
+    <string name="change_file">Change file</string>
+    <string name="auto_backup_off">Automatic backup is off</string>
+    <string name="restore">Restore</string>
+    <string name="restore_msg">Restore notes from “%s”? Notes you don’t have are added and older copies are updated. Nothing on this device is deleted.</string>
+    <string name="restore_done">Restored: %1$d added, %2$d updated, %3$d already up to date</string>
+    <string name="restore_not_backup">That file isn’t an InkNotes backup</string>
+    <string name="restore_failed">Couldn’t restore: %s</string>
 </resources>

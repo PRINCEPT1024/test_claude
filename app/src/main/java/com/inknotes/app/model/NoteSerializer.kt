@@ -250,11 +250,13 @@ object NoteSerializer {
         )
     }
 
+    /** The cheap-to-list part of a note: title, dates and the words search looks at. */
     fun metaJson(doc: NoteDocument): String = JSONObject()
         .put("id", doc.id)
         .put("title", doc.title)
         .put("createdAt", doc.createdAt)
         .put("updatedAt", doc.updatedAt)
+        .put("text", NoteSearch.indexText(doc))
         .toString()
 
     fun encodeFloats(values: FloatArray): String {

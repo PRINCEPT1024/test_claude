@@ -234,7 +234,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
         lifecycleScope.launch {
-            val loaded = withContext(repo.dispatcher) { noteId?.let { repo.load(it) } }
+            val loaded = withContext(repo.dispatcher) {
+                noteId?.let { id -> repo.markOpened(id); repo.load(id) }
+            }
             val d = loaded ?: NoteDocument.create(
                 noteId ?: newId(),
                 layout = defaultLayout(),
