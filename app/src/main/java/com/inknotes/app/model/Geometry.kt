@@ -42,6 +42,25 @@ object Geometry {
      * Does a circle of [radius] at (x, y) touch the stroke? Coordinates must be in the
      * stroke's own space (for anchored ink, convert with [anchoredToPage] first).
      */
+    /** How far (x, y) is from the edge of [stroke]'s ink (0 when on it). */
+    fun strokeDistance(stroke: Stroke, x: Float, y: Float): Float {
+        val p = stroke.points
+        val n = stroke.pointCount
+        if (n == 0) return Float.MAX_VALUE
+        var best = Float.MAX_VALUE
+        if (n == 1) {
+            val dx = p[0] - x
+            val dy = p[1] - y
+            best = dx * dx + dy * dy
+        }
+        for (i in 1 until n) {
+            val a = (i - 1) * 3
+            val c = i * 3
+            best = minOf(best, distToSegmentSq(x, y, p[a], p[a + 1], p[c], p[c + 1]))
+        }
+        return (kotlin.math.sqrt(best) - stroke.width / 2f).coerceAtLeast(0f)
+    }
+
     fun strokeHit(stroke: Stroke, x: Float, y: Float, radius: Float): Boolean {
         val reach = radius + stroke.width / 2f
         val b = stroke.bounds

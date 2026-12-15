@@ -333,19 +333,25 @@ FREE_FEATURES = [
          how_to=[
              "Tap the microphone. Allow microphone access the first time. A red bar shows "
              "<i>Recording — what you write is linked to this moment</i>.",
-             "Write as normal. Recording continues if you switch apps or lock the screen (a notification "
+             "Write or type as normal. Recording continues if you switch apps or lock the screen (a notification "
              "lets you get back).",
              "Tap the button again (<b>Stop</b>) to finish. The recording is saved in the note.",
              "To listen, open ⋮ → <b>Recordings</b> and choose one, or press play in the player bar.",
-             "While the player is open, <b>tap any writing</b> to jump to the moment it was written. "
-             "Writing made later than the current playback position is shown faded, so you can watch your "
-             "notes build up in time with the audio.",
+             "While the player is open, <b>tap any handwriting or typed word</b> to jump to the moment it "
+             "was written. Handwriting made later than the current playback position is shown faded, so you "
+             "can watch your notes build up in time with the audio.",
              "Use the speed button to cycle 1× → 1.25× → 1.5× → 2× → 0.75×, and the slider to scrub.",
          ],
          how_it_works=[
-             "Every stroke and typed text box you create while recording is stamped with the time since "
-             "the recording began. Tapping writing finds the nearest stamped item and starts playback 3 "
-             "seconds before it, so you hear the lead-in.",
+             "Every pen stroke you make while recording is stamped with the time since the recording began. "
+             "Tapping handwriting finds the nearest stamped stroke and starts playback 3 seconds before it, "
+             "so you hear the lead-in.",
+             "Typed text is stamped word by word: each word you type while recording remembers when you "
+             "started it (words typed within 2 seconds of each other share a time). Tapping a typed word "
+             "plays from just before it. Editing the text later, including autocorrect, keeps the times.",
+             "Handwriting converted to typed text keeps its times line by line, and a shape made with "
+             "Hold to snap keeps the time it was drawn.",
+             "Text typed before this update, or while not recording, has no time: tapping it shows a hint.",
              "Audio is recorded on the phone as compressed .m4a. Only one note can record at a time.",
              "Deleting a recording removes the audio only; your writing stays.",
          ]),

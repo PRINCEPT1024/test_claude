@@ -1662,7 +1662,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         refreshOptionsBar()
     }
 
-    override fun onAudioTap(pageX: Float, pageY: Float, radius: Float) = audio.onTap(pageX, pageY, radius)
+    override fun onAudioTap(pageX: Float, pageY: Float, radius: Float, text: Pair<TextItem, Int>?, shape: ShapeItem?) =
+        audio.onTap(pageX, pageY, radius, text, shape)
 
     override fun onDocumentChanged() {
         dirty = true

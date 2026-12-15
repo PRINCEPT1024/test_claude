@@ -300,7 +300,7 @@
     <string name="audio_close">Close player</string>
     <string name="audio_position">%1$s / %2$s</string>
     <string name="audio_missing">That recording’s file is missing</string>
-    <string name="audio_tap_hint">Tap writing made while recording to hear that moment</string>
+    <string name="audio_tap_hint">Tap writing or typing done while recording to hear that moment</string>
     <string name="delete_recording_title">Delete recording?</string>
     <string name="delete_recording_message">The audio is removed. Your writing stays.</string>
 

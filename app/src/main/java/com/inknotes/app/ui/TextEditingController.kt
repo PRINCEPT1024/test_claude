@@ -24,10 +24,12 @@ import com.google.android.material.button.MaterialButtonToggleGroup
 import com.inknotes.app.R
 import com.inknotes.app.canvas.NoteCanvasView
 import com.inknotes.app.canvas.NoteRenderer
+import com.inknotes.app.model.AudioSync
 import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.SpanKind
 import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextLists
+import com.inknotes.app.model.TextAudioMark
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextRanges
 import com.inknotes.app.text.RichEditText
@@ -61,6 +63,10 @@ class TextEditingController(
         private set
 
     private var existingId: String? = null
+    /** When words in the box were typed during a recording (kept in step with every edit). */
+    private var audioMarks: List<TextAudioMark> = emptyList()
+    /** Off while the editor is being filled, so loading a box isn't taken for typing. */
+    private var trackingMarks = false
     private var boxX = 0f
     private var boxY = 0f
     private var boxRotation = 0f
@@ -98,6 +104,14 @@ class TextEditingController(
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
     init {
+        editor.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!trackingMarks || s == null) return
+                audioMarks = AudioSync.afterTextEdit(audioMarks, s, start, before, count, canvas.audioClock?.invoke())
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
         editor.visibility = View.GONE
         container.addView(
             editor,
@@ -371,7 +385,10 @@ class TextEditingController(
         // A new box starts as a list when one was chosen first.
         val startList = if (existing == null) pendingList else null
         pendingList = null
+        trackingMarks = false
         editor.load(existing?.let { RichText.toSpannable(it.text, it.spans) } ?: startList?.prefix ?: "")
+        audioMarks = existing?.audio.orEmpty()
+        trackingMarks = true
         editor.typingStyle = defaultStyle
         editor.hint = if (existing == null) context.getString(R.string.text_hint) else null
 
@@ -401,6 +418,7 @@ class TextEditingController(
     fun finish() {
         if (!isEditing) return
         isEditing = false
+        trackingMarks = false
         val content = editor.text ?: SpannableString("")
         // A box holding nothing but an unused list marker counts as empty.
         val text = content.toString().trimEnd().let { t ->
@@ -416,7 +434,8 @@ class TextEditingController(
         editor.clearFocus()
         editor.visibility = View.GONE
         canvas.textEditing = false
-        canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor, boxAlign)
+        val marks = audioMarks.filter { it.offset < text.length }
+        canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor, boxAlign, marks)
         existingId = null
         refreshFormatBar()
         onStateChanged()

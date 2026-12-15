@@ -8,6 +8,10 @@ import com.inknotes.app.model.InkEdit
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSerializer
 import com.inknotes.app.model.Recording
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.ShapeKind
+import com.inknotes.app.model.TextAudioMark
+import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import org.junit.Assert.assertEquals
@@ -40,6 +44,82 @@ class AudioTest {
         assertNull(AudioSync.markAt(d, 500f, 500f, 5f))
         assertEquals(7_000L, AudioSync.seekFor(AudioMark("r1", 10_000L)))
         assertEquals(0L, AudioSync.seekFor(AudioMark("r1", 1_000L)))
+    }
+
+    @Test
+    fun tapPicksTheNearestInkNotTheNewest() {
+        val d = doc()
+        // Line "b" (10 s) is 100 units below "a" (2 s); a later line "e" sits 12 units below "a".
+        d.strokes += line("e", 0f, 12f, 40_000L)
+        assertEquals(AudioMark("r1", 2_000L), AudioSync.markAt(d, 20f, 2f, 16f))
+        assertEquals(AudioMark("r1", 40_000L), AudioSync.markAt(d, 20f, 11f, 16f))
+    }
+
+    /** Type [text] one character at a time, the clock advancing [stepMs] per key. */
+    private fun type(
+        marks: List<TextAudioMark>, before: String, at: Int, text: String, startMs: Long, stepMs: Long,
+    ): Pair<String, List<TextAudioMark>> {
+        var cur = before
+        var m = marks
+        var t = startMs
+        for ((i, ch) in text.withIndex()) {
+            val pos = at + i
+            cur = cur.substring(0, pos) + ch + cur.substring(pos)
+            m = AudioSync.afterTextEdit(m, cur, pos, 0, 1, AudioMark("r1", t))
+            t += stepMs
+        }
+        return cur to m
+    }
+
+    @Test
+    fun typedWordsRememberWhenTheyWereTyped() {
+        // Slow typing (1 s per key): every word gets its own mark at its first letter.
+        val (text, marks) = type(emptyList(), "", 0, "cells divide often", 10_000L, 1_000L)
+        assertEquals(listOf(0 to 10_000L, 6 to 16_000L, 13 to 23_000L), marks.map { it.offset to it.atMs })
+        // Fast typing: words within 2 s of the last mark share it.
+        val fast = type(emptyList(), "", 0, "a b c", 0L, 300L).second
+        assertEquals(listOf(0), fast.map { it.offset })
+
+        val d = NoteDocument.create("n")
+        d.recordings += Recording("r1", "r1.m4a", 1_000L, 60_000L)
+        val box = TextItem("t", 0f, 0f, 200f, text, 0, 16f, audio = marks)
+        assertEquals(AudioMark("r1", 16_000L), AudioSync.textMarkAt(d, box, 8)) // "divide"
+        assertEquals(AudioMark("r1", 23_000L), AudioSync.textMarkAt(d, box, 17))
+        assertEquals(AudioMark("r1", 10_000L), AudioSync.textMarkAt(d, box, 0))
+
+        // Editing later (no recording): marks move with their words.
+        val inserted = "very "
+        val t2 = text.substring(0, 6) + inserted + text.substring(6)
+        val m2 = AudioSync.afterTextEdit(marks, t2, 6, 0, inserted.length, null)
+        assertEquals(listOf(0, 11, 18), m2.map { it.offset })
+        // A keyboard replacing a whole word (autocorrect) keeps that word's time.
+        val t3 = t2.replace("divide", "divides")
+        val m3 = AudioSync.afterTextEdit(m2, t3, 11, 6, 7, null)
+        assertEquals(listOf(0 to 10_000L, 11 to 16_000L, 19 to 23_000L), m3.map { it.offset to it.atMs })
+        // Deleting a word drops its mark (merged into the next word, which keeps the earlier time).
+        val t4 = t3.removeRange(11, 19)
+        val m4 = AudioSync.afterTextEdit(m3, t4, 11, 8, 0, null)
+        assertEquals(listOf(0 to 10_000L, 11 to 16_000L), m4.map { it.offset to it.atMs })
+        assertEquals("cells very often", t4)
+    }
+
+    @Test
+    fun convertedHandwritingKeepsItsTimes() {
+        val marks = AudioSync.marksForLines("first line\nsecond", listOf(AudioMark("r1", 5_000L), AudioMark("r1", 9_000L)))
+        assertEquals(listOf(0 to 5_000L, 11 to 9_000L), marks.map { it.offset to it.atMs })
+        // Lines that don't match up: the whole text starts at the earliest ink.
+        val one = AudioSync.marksForLines("all of it", listOf(AudioMark("r1", 9_000L), null, AudioMark("r1", 4_000L)))
+        assertEquals(listOf(0 to 4_000L), one.map { it.offset to it.atMs })
+    }
+
+    @Test
+    fun textAndShapeLinksAreSaved() {
+        val d = NoteDocument.create("n")
+        d.texts += TextItem("t", 0f, 0f, 200f, "hello world", 0, 16f, audio = listOf(TextAudioMark(0, "r1", 1_000L), TextAudioMark(6, "r1", 4_000L)))
+        d.shapes += ShapeItem("s", ShapeKind.RECTANGLE, 0f, 0f, 10f, 10f, audio = AudioMark("r1", 7_000L))
+        val back = NoteSerializer.fromJson(NoteSerializer.toJson(d))
+        assertEquals(d.texts[0].audio, back.texts[0].audio)
+        assertEquals(AudioMark("r1", 7_000L), back.shapes[0].audio)
     }
 
     @Test

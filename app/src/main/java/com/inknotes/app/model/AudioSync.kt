@@ -10,21 +10,109 @@ object AudioSync {
     const val LEAD_MS = 3_000L
 
     /**
-     * The newest linked stroke under (x, y) within [radius] page units, as its mark; null if
-     * there's no linked ink there (or its recording is gone).
+     * The linked stroke nearest to (x, y), within [radius] page units, as its mark; null if
+     * there's no linked ink there (or its recording is gone). The nearest one wins, not the
+     * newest, so a tap on one line never jumps to a line written later just below it.
      */
     fun markAt(doc: NoteDocument, x: Float, y: Float, radius: Float): AudioMark? {
-        for (i in doc.strokes.indices.reversed()) {
-            val s = doc.strokes[i]
+        var best: AudioMark? = null
+        var bestDist = Float.MAX_VALUE
+        for (s in doc.strokes) {
             val mark = s.audio ?: continue
             if (doc.recording(mark.recordingId) == null) continue
             val page = if (s.anchorId != null) {
                 val img = doc.image(s.anchorId) ?: continue
                 Geometry.anchoredToPage(s, img)
             } else s
-            if (Geometry.strokeHit(page, x, y, radius)) return mark
+            val dist = Geometry.strokeDistance(page, x, y)
+            if (dist <= radius && dist < bestDist) {
+                best = mark
+                bestDist = dist
+            }
         }
-        return null
+        return best
+    }
+
+    /**
+     * The mark for the word at [offset] in text box [t]: the last word typed during a
+     * recording that starts at or before it (or the first one, for text before any).
+     */
+    fun textMarkAt(doc: NoteDocument, t: TextItem, offset: Int): AudioMark? {
+        val marks = t.audio.filter { doc.recording(it.recordingId) != null }
+        val m = marks.lastOrNull { it.offset <= offset } ?: marks.firstOrNull() ?: return null
+        return AudioMark(m.recordingId, m.atMs)
+    }
+
+    /** Typing within this long of the previous linked word adds no new mark (it lands in the lead-in). */
+    const val TEXT_MARK_GAP_MS = 2_000L
+
+    /**
+     * Keep a text box's marks in step with an edit: [removed] characters at [start] were replaced
+     * by [added] characters, giving [text]. Marks after the edit move with their words, and marks
+     * inside replaced text stay with it (keyboards replace the whole word as you type or correct
+     * it). When [now] is the recording clock, the word being typed gets a mark, unless it already
+     * has one or the previous mark is only moments old.
+     */
+    fun afterTextEdit(
+        marks: List<TextAudioMark>, text: CharSequence, start: Int, removed: Int, added: Int, now: AudioMark?,
+    ): List<TextAudioMark> {
+        val delta = added - removed
+        val moved = marks.map { m ->
+            when {
+                m.offset < start -> m
+                m.offset < start + removed -> m.copy(offset = start)
+                else -> m.copy(offset = m.offset + delta)
+            }
+        }
+        // Each mark sits at the start of a word; one mark per word (the earliest).
+        val byWord = LinkedHashMap<Int, TextAudioMark>()
+        for (m in moved) {
+            val w = wordStartAt(text, m.offset) ?: continue
+            val cur = byWord[w]
+            if (cur == null || m.atMs < cur.atMs) byWord[w] = m.copy(offset = w)
+        }
+        if (now != null && added > 0) {
+            val end = (start + added).coerceAtMost(text.length)
+            var ws = start
+            while (ws < end && text[ws].isWhitespace()) ws++
+            if (ws < end) {
+                val w = wordStartAt(text, ws)
+                val prev = byWord.values.filter { it.offset < (w ?: 0) && it.recordingId == now.recordingId }
+                    .maxByOrNull { it.offset }
+                val recent = prev != null && now.atMs - prev.atMs in 0 until TEXT_MARK_GAP_MS
+                if (w != null && w !in byWord && !recent) byWord[w] = TextAudioMark(w, now.recordingId, now.atMs)
+            }
+        }
+        return byWord.values.sortedBy { it.offset }
+    }
+
+    /** Start of the word at [offset], or of the next word when [offset] is on a space; null if none. */
+    private fun wordStartAt(text: CharSequence, offset: Int): Int? {
+        var i = offset.coerceIn(0, text.length)
+        while (i < text.length && text[i].isWhitespace()) i++
+        if (i >= text.length) {
+            // Past the end: the last word, if the mark was on it.
+            i = offset.coerceAtMost(text.length)
+            if (i == 0 || text[i - 1].isWhitespace()) return null
+        }
+        while (i > 0 && !text[i - 1].isWhitespace()) i--
+        return i
+    }
+
+    /** Marks for text converted from handwriting: each line starts where its ink was written. */
+    fun marksForLines(text: String, lineMarks: List<AudioMark?>): List<TextAudioMark> {
+        val lines = text.split('\n')
+        val out = ArrayList<TextAudioMark>()
+        var offset = 0
+        if (lines.size == lineMarks.size) {
+            for ((i, line) in lines.withIndex()) {
+                lineMarks[i]?.let { out += TextAudioMark(offset, it.recordingId, it.atMs) }
+                offset += line.length + 1
+            }
+        } else {
+            lineMarks.filterNotNull().minByOrNull { it.atMs }?.let { out += TextAudioMark(0, it.recordingId, it.atMs) }
+        }
+        return out.filter { it.offset < text.length }
     }
 
     /** Where to start playing for a tapped [mark]. */

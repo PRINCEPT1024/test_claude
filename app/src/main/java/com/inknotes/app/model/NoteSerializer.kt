@@ -71,6 +71,11 @@ object NoteSerializer {
                     .put("rot", t.rotation.toDouble())
                     .put("z", t.z)
                     .put("align", t.align.name)
+                    .apply {
+                        if (t.audio.isNotEmpty()) put("rec", JSONArray().apply {
+                            for (m in t.audio) put(JSONObject().put("o", m.offset).put("r", m.recordingId).put("t", m.atMs))
+                        })
+                    }
                     .put("spans", JSONArray().apply {
                         for (sp in t.spans) {
                             put(JSONObject().put("s", sp.start).put("e", sp.end).put("k", sp.kind.name).put("v", sp.value))
@@ -99,6 +104,7 @@ object NoteSerializer {
                     .put("lineWidth", st.outlineWidth.toDouble())
                     .put("lineStyle", st.lineStyle.name)
                     .put("fill", st.fillColor)
+                    .apply { sh.audio?.let { put("rec", it.recordingId).put("recAt", it.atMs) } }
             )
         }
         root.put("shapes", shapes)
@@ -186,6 +192,7 @@ object NoteSerializer {
                     rotation = o.optDouble("rot", 0.0).toFloat(),
                     z = o.optInt("z", 0),
                     align = TextAlign.parse(o.optString("align", "")),
+                    audio = readTextMarks(o.optJSONArray("rec"), o.getString("text").length),
                 )
             }
         }
@@ -212,6 +219,7 @@ object NoteSerializer {
                     pinned = o.optBoolean("pinned", false),
                     rotation = o.optDouble("rot", 0.0).toFloat(),
                     z = o.optInt("z", 0),
+                    audio = if (o.has("rec")) AudioMark(o.getString("rec"), o.optLong("recAt")) else null,
                 )
             }
         }
@@ -250,6 +258,16 @@ object NoteSerializer {
         return runCatching {
             CropMask.fromStored(CropShape.valueOf(o.getString("shape")), decodeFloats(o.getString("pts")))
         }.getOrNull()
+    }
+
+    private fun readTextMarks(arr: JSONArray?, textLength: Int): List<TextAudioMark> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val off = o.optInt("o", -1)
+            val rec = o.optString("r", "")
+            if (off !in 0 until textLength || rec.isEmpty()) null else TextAudioMark(off, rec, o.optLong("t"))
+        }.sortedBy { it.offset }
     }
 
     private fun readSpans(arr: JSONArray?, textLength: Int): List<TextSpan> {

@@ -26,6 +26,8 @@ import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.AudioSync
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.Recording
+import com.inknotes.app.model.ShapeItem
+import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.Transcript
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Job
@@ -328,10 +330,15 @@ class AudioController(
         playing = null
     }
 
-    /** A tap in listening mode: play from when the writing under it was made. */
-    fun onTap(x: Float, y: Float, radius: Float) {
+    /**
+     * A tap in listening mode: play from when what's under it was written. A typed word wins
+     * (the tap is inside its text box), then the nearest handwriting, then a shape.
+     */
+    fun onTap(x: Float, y: Float, radius: Float, text: Pair<TextItem, Int>?, shape: ShapeItem?) {
         val d = doc() ?: return
-        val mark = AudioSync.markAt(d, x, y, radius)
+        val mark = text?.let { (t, offset) -> AudioSync.textMarkAt(d, t, offset) }
+            ?: AudioSync.markAt(d, x, y, radius)
+            ?: shape?.audio?.takeIf { d.recording(it.recordingId) != null }
         if (mark == null) {
             snack(activity.getString(R.string.audio_tap_hint))
             return

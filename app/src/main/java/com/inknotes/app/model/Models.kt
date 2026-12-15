@@ -230,6 +230,8 @@ data class ShapeItem(
     override var pinned: Boolean = false,
     override var rotation: Float = 0f,
     override var z: Int = 0,
+    /** When it was drawn, if a recording was running (shapes snapped from ink keep its link). */
+    val audio: AudioMark? = null,
 ) : BoxObject
 
 /** Character formatting kinds for rich text. */
@@ -261,7 +263,12 @@ data class TextItem(
     /** How lines sit in the box: left, centred, right, or justified (stretched to both edges). */
     var align: TextAlign = TextAlign.LEFT,
     override var z: Int = 0,
+    /** When words were typed during a recording, by where they start in [text] (sorted). */
+    var audio: List<TextAudioMark> = emptyList(),
 ) : PageObject
+
+/** The word starting at [offset] in a text box was typed [atMs] into recording [recordingId]. */
+data class TextAudioMark(val offset: Int, val recordingId: String, val atMs: Long)
 
 /** Paragraph alignment of a text box (the whole box shares one). */
 enum class TextAlign {

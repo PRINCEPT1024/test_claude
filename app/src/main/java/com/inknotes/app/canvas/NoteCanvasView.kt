@@ -19,12 +19,14 @@ import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.inknotes.app.R
 import com.inknotes.app.model.AudioMark
+import com.inknotes.app.model.AudioSync
 import com.inknotes.app.model.BoxObject
 import com.inknotes.app.model.CropMask
 import com.inknotes.app.model.CropMath
 import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.Geometry
 import com.inknotes.app.model.ImageItem
+import com.inknotes.app.model.InkLines
 import com.inknotes.app.model.InkEdit
 import com.inknotes.app.model.InkStyle
 import com.inknotes.app.model.NoteDocument
@@ -37,6 +39,7 @@ import com.inknotes.app.model.SmartInk
 import com.inknotes.app.model.Stroke
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextAlign
+import com.inknotes.app.model.TextAudioMark
 import com.inknotes.app.model.TextItem
 import com.inknotes.app.model.TextLists
 import com.inknotes.app.model.TextRanges
@@ -91,8 +94,11 @@ class NoteCanvasView @JvmOverloads constructor(
         fun onCropModeChanged(active: Boolean) {}
         /** Ink was lassoed, or the lasso selection was cleared. */
         fun onLassoSelectionChanged(hasSelection: Boolean) {}
-        /** A tap in listening mode ([audioTapMode]) at a page point, with a touch radius. */
-        fun onAudioTap(pageX: Float, pageY: Float, radius: Float) {}
+        /**
+         * A tap in listening mode ([audioTapMode]) at a page point, with a touch radius; [text]
+         * is the text box under it and the character tapped, [shape] the shape under it.
+         */
+        fun onAudioTap(pageX: Float, pageY: Float, radius: Float, text: Pair<TextItem, Int>?, shape: ShapeItem?) {}
     }
 
     var listener: Listener? = null
@@ -874,12 +880,13 @@ class NoteCanvasView @JvmOverloads constructor(
         existingId: String?, x: Float, y: Float, width: Float,
         text: String, spans: List<TextSpan>, baseSize: Float, baseColor: Int,
         align: TextAlign = TextAlign.LEFT,
+        audio: List<TextAudioMark> = emptyList(),
     ) {
         val d = document ?: return
         val existing = d.text(existingId)
         if (existing == null && text.isBlank()) return
         if (existing != null && existing.text == text && existing.spans == spans && existing.width == width &&
-            existing.align == align
+            existing.align == align && existing.audio == audio
         ) {
             if (!existing.pinned) { selectedId = existing.id; invalidate() }
             return
@@ -897,6 +904,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 existing.spans = spans
                 existing.width = width
                 existing.align = align
+                existing.audio = audio
                 if (existing.rotation != 0f) {
                     val tl = Geometry.resizeKeepingAnchor(
                         existing.x, existing.y, oldW, oldH, existing.rotation,
@@ -909,6 +917,7 @@ class NoteCanvasView @JvmOverloads constructor(
         } else {
             val item = TextItem(
                 newId(), x, y, width, text, baseColor, baseSize, spans, pinned = false, align = align, z = d.topZ(),
+                audio = audio,
             )
             d.texts += item
             selectedId = item.id
@@ -1474,6 +1483,24 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     /** Topmost text box (pinned or floating) under a page point. */
+    /** The text box at a page point and the character there (for jumping to when it was typed). */
+    private fun textAt(px: Float, py: Float, d: NoteDocument): Pair<TextItem, Int>? {
+        val t = hitText(px, py, d) ?: return null
+        val p = local(t, px, py)
+        val lx = p[0]
+        val ly = p[1]
+        val layout = renderer.textLayout(t)
+        val line = layout.getLineForVertical(ly.toInt().coerceIn(0, max(0, layout.height - 1)))
+        val offset = layout.getOffsetForHorizontal(line, lx).coerceIn(0, max(0, t.text.length - 1))
+        return t to offset
+    }
+
+    /** The topmost shape at a page point. */
+    private fun shapeAt(px: Float, py: Float, d: NoteDocument): ShapeItem? {
+        val slop = 8f / scale
+        return d.shapes.sortedBy { it.z }.lastOrNull { hitObject(it, px, py, slop) }
+    }
+
     private fun hitText(px: Float, py: Float, d: NoteDocument): TextItem? {
         val slop = 8f / scale
         val floating = d.texts.filter { !it.pinned }
@@ -1819,7 +1846,11 @@ class NoteCanvasView @JvmOverloads constructor(
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM, Gesture.PINCH_ITEM -> {
                 if (gestureModified) changed(rebuildBase = false)
             }
-            Gesture.AUDIO_TAP -> listener?.onAudioTap(toPageX(x), toPageY(y), AUDIO_TAP_RADIUS_DP * density / scale)
+            Gesture.AUDIO_TAP -> {
+                val px = toPageX(x)
+                val py = toPageY(y)
+                listener?.onAudioTap(px, py, AUDIO_TAP_RADIUS_DP * density / scale, textAt(px, py, d), shapeAt(px, py, d))
+            }
             Gesture.SELECT_TAP -> {
                 val px = toPageX(x)
                 val py = toPageY(y)
@@ -1922,7 +1953,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 if (fit.kind == ShapeKind.LINE) stroke = SmartInk.straightened(stroke, fit)
             } else {
                 pushUndo()
-                d.shapes += fit.toShape(newId(), styleForInk(liveColor, liveWidth), d.topZ())
+                d.shapes += fit.toShape(newId(), styleForInk(liveColor, liveWidth), d.topZ()).copy(audio = stroke.audio)
                 liveCount = 0
                 changed()
                 return
@@ -2117,6 +2148,11 @@ class NoteCanvasView @JvmOverloads constructor(
         val ids = lassoIds
         val left = lassoBounds.left
         val top = lassoBounds.top
+        // Each line of text keeps the time its handwriting was written during a recording.
+        val lineMarks = InkLines.group(lassoPageStrokes()).map { line ->
+            line.strokes.mapNotNull { it.audio }.minByOrNull { it.atMs }
+        }
+        val audio = AudioSync.marksForLines(text, lineMarks)
         pushUndo()
         d.strokes.removeAll { it.id in ids }
         clearLassoSelection()
@@ -2124,7 +2160,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val maxW = if (d.layout.isPaged) max(160f, d.layout.width - 2 * PageLayout.PAGE_MARGIN) else NoteRenderer.MAX_TEXT_WIDTH
         val w = min(renderer.naturalTextWidth(probe) + 1f, maxW).coerceAtLeast(size)
         val x = if (d.layout.isPaged) left.coerceIn(0f, max(0f, d.layout.width - w)) else left
-        val item = TextItem(newId(), x, top, w, text, color, size, emptyList(), pinned = false, z = d.topZ())
+        val item = TextItem(newId(), x, top, w, text, color, size, emptyList(), pinned = false, z = d.topZ(), audio = audio)
         d.texts += item
         selectedId = item.id
         changed()
