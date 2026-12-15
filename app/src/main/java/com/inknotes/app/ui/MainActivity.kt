@@ -53,6 +53,7 @@ import com.inknotes.app.model.Library
 import com.inknotes.app.model.NotePlacement
 import com.inknotes.app.model.NoteSearch
 import com.inknotes.app.model.NoteSummary
+import com.inknotes.app.export.NoteShare
 import com.inknotes.app.model.Shelf
 import com.inknotes.app.model.SortOrder
 import com.inknotes.app.model.Sorting
@@ -91,6 +92,8 @@ class MainActivity : AppCompatActivity() {
     private var toolbarColor = 0
 
     private var mode = Mode.HOME
+    /** The shelf shows the hidden shelf (once its password was given in this visit). */
+    private var hiddenView = false
     /** Open notebook / section in [Mode.NOTEBOOKS] (null: the shelf of notebooks). */
     private var folderId: String? = null
     private var tag: String? = null
@@ -218,10 +221,31 @@ class MainActivity : AppCompatActivity() {
             notes = n
             library = lib
             if (folderId != null && library.folder(folderId) == null) folderId = null
-            if (tag != null && tag !in library.allTags()) { tag = null; if (mode == Mode.TAG) mode = Mode.ALL }
+            // Back from the background: the hidden shelf and protected notebooks are locked again.
+            if (hiddenView && !Vault.hiddenShelf) hiddenView = false
+            val fid = folderId
+            if (fid != null && ((library.isFolderHidden(fid) && !Vault.hiddenShelf) || library.folderLocks(fid).any { !Vault.isUnlocked(it.first) })) {
+                folderId = null
+                mode = Mode.HOME
+            }
+            if (tag != null && tag !in visibleTags()) { tag = null; if (mode == Mode.TAG) mode = Mode.ALL }
             render()
         }
     }
+
+    /** Notes outside the hidden shelf (all lists, search and tags show only these). */
+    private fun visibleNotes(): List<NoteSummary> = notes.filter { !library.isNoteHidden(it.id) }
+
+    private fun visibleTags(): List<String> =
+        visibleNotes().flatMap { library.placement(it.id).tags }.distinctBy { it.lowercase() }.sortedWith(String.CASE_INSENSITIVE_ORDER)
+
+    /** What a password prompt calls [id]: a notebook's name or a note's title. */
+    private fun nameOf(id: String): String =
+        library.folder(id)?.name ?: notes.firstOrNull { it.id == id }?.title?.ifBlank { getString(R.string.untitled) } ?: ""
+
+    /** Ask the passwords guarding something (skipping those given in this visit), then [then]. */
+    private fun unlockThen(locks: List<Pair<String, com.inknotes.app.model.Lock>>, then: () -> Unit) =
+        PasswordDialogs.checkAll(this, getString(R.string.password_needed), locks, { getString(R.string.password_for, nameOf(it)) }, onOk = then)
 
     /** Change the library on the repository's thread, then reload. */
     private fun editLibrary(change: (Library) -> Unit) {
@@ -269,15 +293,19 @@ class MainActivity : AppCompatActivity() {
         }
         if (!q.isEmpty) {
             val folders = if (q.words.isEmpty()) emptyList() else
-                library.folders.filter { f -> q.words.all { it in NoteSearch.fold(f.name) } }
-            val found = notes.filter { NoteSearch.matches(q, it.title, it.text, library.placement(it.id).tags) }
+                library.folders.filter { f -> !library.isFolderHidden(f.id) && q.words.all { it in NoteSearch.fold(f.name) } }
+            // Protected notes are found by their title only; hidden ones not at all.
+            val found = visibleNotes().filter {
+                val text = if (library.isNoteProtected(it.id)) "" else it.text
+                NoteSearch.matches(q, it.title, text, library.placement(it.id).tags)
+            }
             if (folders.isNotEmpty()) {
                 rows += Row.Header(getString(R.string.header_notebooks))
                 folders.forEach { rows += folderRow(it) }
             }
             rows += Row.Header(resources.getQuantityString(R.plurals.search_results, found.size, found.size))
             found.forEach { n ->
-                val snip = NoteSearch.snippet(q, n.text)
+                val snip = if (library.isNoteProtected(n.id)) "" else NoteSearch.snippet(q, n.text)
                 rows += noteRow(n, snip.ifEmpty { null })
             }
             show(rows, getString(R.string.search_none))
@@ -287,9 +315,14 @@ class MainActivity : AppCompatActivity() {
         when (mode) {
             Mode.HOME -> Unit // drawn by renderShelf
             Mode.NOTEBOOKS -> {
-                val folders = Sorting.folders(library.children(folderId), order, Sorting.folderDates(library, notes))
+                // The list of notebooks leaves out hidden ones; inside a notebook, hidden notes are
+                // on the hidden shelf instead (unless the whole notebook is hidden).
+                val inHidden = folderId != null && library.isFolderHidden(folderId)
+                val folders = Sorting.folders(
+                    library.children(folderId).filter { inHidden || !it.hidden }, order, Sorting.folderDates(library, notes),
+                )
                 val here = library.notesIn(folderId, ids).toSet()
-                val inside = sortNotes(notes.filter { it.id in here })
+                val inside = sortNotes(notes.filter { it.id in here && (inHidden || !library.placement(it.id).hidden) })
                 if (folders.isNotEmpty()) {
                     rows += Row.Header(getString(if (folderId == null) R.string.header_notebooks else R.string.header_sections))
                     folders.forEach { rows += folderRow(it) }
@@ -301,23 +334,33 @@ class MainActivity : AppCompatActivity() {
                 show(rows, getString(if (folderId == null) R.string.empty_notes else R.string.empty_folder), sortable = true)
             }
             Mode.ALL -> {
-                sortNotes(notes).forEach { rows += noteRow(it) }
+                sortNotes(visibleNotes()).forEach { rows += noteRow(it) }
                 show(rows, getString(R.string.empty_notes), sortable = true)
             }
             Mode.RECENT -> {
-                notes.filter { library.placement(it.id).lastOpenedAt > 0 }
+                visibleNotes().filter { library.placement(it.id).lastOpenedAt > 0 }
                     .sortedByDescending { library.placement(it.id).lastOpenedAt }
                     .take(RECENT_LIMIT)
                     .forEach { rows += noteRow(it, getString(R.string.opened_at, relative(library.placement(it.id).lastOpenedAt))) }
                 show(rows, getString(R.string.empty_recent))
             }
             Mode.FAVORITES -> {
-                sortNotes(notes.filter { library.placement(it.id).favorite }).forEach { rows += noteRow(it) }
+                // Favourite notebooks first, then favourite notes.
+                val favFolders = Sorting.folders(
+                    library.folders.filter { it.favorite && !library.isFolderHidden(it.id) }, order, Sorting.folderDates(library, notes),
+                )
+                if (favFolders.isNotEmpty()) {
+                    rows += Row.Header(getString(R.string.header_notebooks))
+                    favFolders.forEach { rows += folderRow(it) }
+                }
+                val favNotes = sortNotes(visibleNotes().filter { library.placement(it.id).favorite })
+                if (favFolders.isNotEmpty() && favNotes.isNotEmpty()) rows += Row.Header(getString(R.string.header_notes))
+                favNotes.forEach { rows += noteRow(it) }
                 show(rows, getString(R.string.empty_favorites), sortable = true)
             }
             Mode.TAG -> {
                 val t = tag?.lowercase()
-                sortNotes(notes.filter { n -> library.placement(n.id).tags.any { it.lowercase() == t } }).forEach { rows += noteRow(it) }
+                sortNotes(visibleNotes().filter { n -> library.placement(n.id).tags.any { it.lowercase() == t } }).forEach { rows += noteRow(it) }
                 show(rows, getString(R.string.empty_notes), sortable = true)
             }
         }
@@ -349,13 +392,19 @@ class MainActivity : AppCompatActivity() {
             val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
             toolbar.setBackgroundColor(ColorUtils.blendARGB(path.first().color, toolbarColor, if (night) 0.55f else 0.62f))
+        } else if (hiddenView && mode == Mode.HOME && query.isBlank()) {
+            toolbar.title = getString(R.string.hidden_shelf)
+            toolbar.subtitle = getString(R.string.hidden_shelf_subtitle)
+            toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
+            toolbar.setNavigationContentDescription(R.string.back)
+            toolbar.background = toolbarBackground
         } else {
             toolbar.title = getString(R.string.app_name)
             toolbar.subtitle = if (mode == Mode.HOME && query.isBlank()) getString(R.string.home_subtitle) else null
             toolbar.navigationIcon = null
             toolbar.background = toolbarBackground
         }
-        upCallback.isEnabled = inFolder || mode != Mode.HOME
+        upCallback.isEnabled = inFolder || mode != Mode.HOME || hiddenView
         invalidateOptionsMenu()
     }
 
@@ -408,23 +457,37 @@ class MainActivity : AppCompatActivity() {
         val ids = notes.map { it.id }
         val orders = Shelf.Section.entries.associateWith { SortPrefs.shelf(this, it) }
         val dates = Sorting.folderDates(library, notes)
-        val notebooks = Sorting.folders(library.children(null), orders.getValue(Shelf.Section.NOTEBOOKS), dates).map { f ->
+        // The bookshelf, or the hidden shelf: hidden notebooks, and hidden notes from anywhere
+        // (a hidden note leaves its notebook for the hidden shelf).
+        val hidden = hiddenView
+        val notebooks = Sorting.folders(library.children(null).filter { it.hidden == hidden }, orders.getValue(Shelf.Section.NOTEBOOKS), dates).map { f ->
             ShelfNotebook(f, library.countIn(f.id, ids), library.children(f.id).size)
         }
         val untitled = getString(R.string.untitled)
         val loose = notes.filter { n ->
-            val fid = library.placement(n.id).folderId
-            fid == null || library.folder(fid) == null
+            val p = library.placement(n.id)
+            val fid = p.folderId
+            if (hidden) p.hidden && !library.isFolderHidden(fid)
+            else !p.hidden && (fid == null || library.folder(fid) == null)
         }
         val looseBooks = Sorting.notes(loose, orders.getValue(Shelf.Section.NOTES), untitled).map { n ->
-            ShelfNote(n, library.placement(n.id).favorite)
+            val p = library.placement(n.id)
+            ShelfNote(n, p.favorite, com.inknotes.app.model.Authors.shelfName(p.author, p.authorShort), library.isNoteProtected(n.id))
         }
+        shelfAdapter.hiddenShelf = hidden
         val rows = Shelf.rows(notebooks, looseBooks, shelfColumns, openSections, orders)
         if (force) shelfAdapter.submitList(null)
         shelfAdapter.submitList(rows)
     }
 
+    /** The house button: the bookshelf (leaving the hidden shelf). */
     private fun goHome() {
+        hiddenView = false
+        backToShelf()
+    }
+
+    /** Back to the shelf the reader came from (the bookshelf or the hidden shelf). */
+    private fun backToShelf() {
         mode = Mode.HOME
         folderId = null
         fromHome = false
@@ -437,7 +500,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderChips() {
-        val tags = library.allTags()
+        val tags = visibleTags()
         if (chips.childCount == 0 || tags != shownTags) {
             shownTags = tags
             chips.setOnCheckedStateChangeListener(null)
@@ -463,7 +526,7 @@ class MainActivity : AppCompatActivity() {
             val id = ids.firstOrNull() ?: return@setOnCheckedStateChangeListener
             when (id) {
                 R.id.chip_home -> { goHome(); return@setOnCheckedStateChangeListener }
-                R.id.chip_notebooks -> { mode = Mode.NOTEBOOKS; fromHome = false }
+                R.id.chip_notebooks -> { mode = Mode.NOTEBOOKS; fromHome = false; folderId = null; hiddenView = false }
                 R.id.chip_all -> mode = Mode.ALL
                 R.id.chip_recent -> mode = Mode.RECENT
                 R.id.chip_favorites -> mode = Mode.FAVORITES
@@ -488,17 +551,23 @@ class MainActivity : AppCompatActivity() {
         if (mode == Mode.NOTEBOOKS && folderId != null) {
             val parent = library.folder(folderId)?.parentId
             if (parent == null && fromHome) {
-                goHome()
+                backToShelf()
                 return
             }
             folderId = parent
             render()
         } else if (mode != Mode.HOME) {
             goHome()
+        } else if (hiddenView) {
+            goHome()
         }
     }
 
     private fun openFolder(f: Folder, fromShelf: Boolean = false) {
+        unlockThen(library.folderLocks(f.id)) { showFolder(f, fromShelf) }
+    }
+
+    private fun showFolder(f: Folder, fromShelf: Boolean) {
         if (fromShelf) fromHome = true
         else if (mode != Mode.NOTEBOOKS) fromHome = false
         mode = Mode.NOTEBOOKS
@@ -517,27 +586,37 @@ class MainActivity : AppCompatActivity() {
         val folder = if (mode == Mode.NOTEBOOKS) folderId else null
         val t = if (mode == Mode.TAG) tag else null
         val fav = mode == Mode.FAVORITES
-        return if (folder != null || t != null || fav) NotePlacement(folderId = folder, tags = listOfNotNull(t), favorite = fav)
+        // Made on the hidden shelf: it stays there.
+        val hidden = hiddenView && mode == Mode.HOME
+        return if (folder != null || t != null || fav || hidden) NotePlacement(folderId = folder, tags = listOfNotNull(t), favorite = fav, hidden = hidden)
         else null
     }
 
+    /** A note always starts with its name (and, if wanted, its author), asked first. */
     private fun newNote() {
-        val id = newId()
-        val placement = currentPlacement()
-        if (placement != null) {
+        NameDialog.show(this, getString(R.string.new_note), getString(R.string.note_name)) { r ->
+            val id = newId()
+            val placement = (currentPlacement() ?: NotePlacement()).copy(author = r.author, authorShort = r.authorShort)
             lifecycleScope.launch {
-                withContext(repo.dispatcher) { repo.updateLibrary { lib -> lib.update(id) { placement } } }
-                startActivity(EditorActivity.intent(this@MainActivity, id))
+                if (placement != NotePlacement()) withContext(repo.dispatcher) { repo.updateLibrary { lib -> lib.update(id) { placement } } }
+                startActivity(EditorActivity.intent(this@MainActivity, id, r.name))
             }
-        } else {
-            startActivity(EditorActivity.intent(this, id))
+        }
+    }
+
+    /** Name an imported note (the file's name to start with) before it is made. */
+    private fun nameImport(suggested: String, then: (NameDialog.Result, NotePlacement?) -> Unit) {
+        NameDialog.show(this, getString(R.string.new_note), getString(R.string.note_name), name = suggested) { r ->
+            val base = currentPlacement()
+            val placement = if (r.author.isEmpty() && base == null) null
+            else (base ?: NotePlacement()).copy(author = r.author, authorShort = r.authorShort)
+            then(r, placement)
         }
     }
 
     /** Make a note from a PDF (each page a sheet to write on) and open it. */
-    private fun importPdf(uri: Uri) {
-        val title = displayName(uri).substringBeforeLast('.').trim()
-        val placement = currentPlacement()
+    private fun importPdf(uri: Uri) = nameImport(displayName(uri).substringBeforeLast('.').trim()) { r, placement ->
+        val title = r.name
         snack(getString(R.string.importing_pdf))
         lifecycleScope.launch {
             val id = withContext(repo.dispatcher) { repo.importPdf(uri, title, placement) }
@@ -571,9 +650,9 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun importPictures(uris: List<Uri>) {
-        val title = if (uris.size == 1) displayName(uris[0]).substringBeforeLast('.').trim() else ""
-        val placement = currentPlacement()
+    private fun importPictures(uris: List<Uri>) =
+        nameImport(if (uris.size == 1) displayName(uris[0]).substringBeforeLast('.').trim() else "") { r, placement ->
+        val title = r.name
         snack(getString(R.string.importing_pictures))
         lifecycleScope.launch {
             val id = withContext(repo.dispatcher) { repo.importPictures(uris, title, placement) }
@@ -586,42 +665,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun shareNote(note: NoteSummary) {
-        ShareDialog.show(this, note.title, notebook = false) {
+    private fun shareNote(note: NoteSummary) = unlockThen(library.noteLocks(note.id)) {
+        val p = library.placement(note.id)
+        val title = note.title.ifBlank { getString(R.string.untitled) }
+        val color = library.path(p.folderId).firstOrNull()?.color ?: Library.COVER_COLORS[0]
+        val book = NoteShare.BookInfo(title, p.author, color, listOf(NoteShare.OutlineItem(title, 0, note.id)))
+        ShareDialog.show(this, note.title, notebook = false, book = book) {
             listOfNotNull(repo.load(note.id))
         }
     }
 
-    /** Every note of a notebook (its own first, then each section's), oldest first. */
-    private fun shareNotebook(f: Folder) {
+    /**
+     * A whole notebook, in the order it is listed: its own notes, then each section (and its
+     * notes). Printed as a book, that order becomes the table of contents.
+     */
+    private fun shareNotebook(f: Folder) = unlockThen(library.folderLocks(f.id)) {
         val ids = notes.map { it.id }
-        val created = notes.associate { it.id to it.createdAt }
-        val ordered = library.descendants(f.id).flatMap { fid ->
-            library.notesIn(fid, ids).sortedBy { created[it] ?: 0L }
+        val order = SortPrefs.list(this)
+        val dates = Sorting.folderDates(library, notes)
+        val untitled = getString(R.string.untitled)
+        val outline = ArrayList<NoteShare.OutlineItem>()
+        // Notes moved to the hidden shelf stay out of the book unless the notebook is hidden too.
+        val showHidden = library.isFolderHidden(f.id)
+        fun walk(folder: String, level: Int) {
+            val here = library.notesIn(folder, ids).filter { showHidden || !library.isNoteHidden(it) }.toSet()
+            for (n in Sorting.notes(notes.filter { it.id in here }, order, untitled)) {
+                outline += NoteShare.OutlineItem(n.title.ifBlank { untitled }, level, n.id)
+            }
+            for (sec in Sorting.folders(library.children(folder), order, dates)) {
+                outline += NoteShare.OutlineItem(sec.name, level, null)
+                if (level < 6) walk(sec.id, level + 1)
+            }
         }
-        if (ordered.isEmpty()) {
+        walk(f.id, 0)
+        val noteIds = outline.mapNotNull { it.noteId }
+        if (noteIds.isEmpty()) {
             snack(getString(R.string.notebook_empty))
-            return
+            return@unlockThen
         }
-        ShareDialog.show(this, f.name, notebook = true) { ordered.mapNotNull { repo.load(it) } }
+        // Notes with passwords of their own need them too before they go into the book.
+        val noteLocks = noteIds.flatMap { library.noteLocks(it) }.distinctBy { it.first }
+        unlockThen(noteLocks) {
+            ShareDialog.show(this, f.name, notebook = true, book = NoteShare.BookInfo(f.name, f.author, f.color, outline)) {
+                noteIds.mapNotNull { repo.load(it) }
+            }
+        }
     }
 
     private fun showNoteMenu(note: NoteSummary, anchor: View) {
-        val fav = library.placement(note.id).favorite
+        val p = library.placement(note.id)
+        val locks = library.noteLocks(note.id)
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, R.string.rename)
+            menu.add(0, 1, 0, R.string.rename_and_author)
             menu.add(0, 2, 1, R.string.move_to)
             menu.add(0, 3, 2, R.string.edit_tags)
-            menu.add(0, 4, 3, if (fav) R.string.unfavorite else R.string.favorite)
+            menu.add(0, 4, 3, if (p.favorite) R.string.unfavorite else R.string.favorite)
             menu.add(0, 6, 4, R.string.share_as)
-            menu.add(0, 5, 5, R.string.delete)
+            menu.add(0, 7, 5, if (p.lock == null) R.string.protect else R.string.unprotect)
+            menu.add(0, 8, 6, if (p.hidden) R.string.unhide else R.string.hide)
+            menu.add(0, 5, 7, R.string.delete)
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     6 -> shareNote(note)
-                    1 -> rename(note)
-                    2 -> showMoveDialog(note)
+                    1 -> unlockThen(locks) { rename(note) }
+                    2 -> unlockThen(locks) { showMoveDialog(note) }
                     3 -> showTagsDialog(note)
                     4 -> editLibrary { lib -> lib.toggleFavorite(note.id) }
+                    7 -> if (p.lock == null) protectNote(note) else unprotect(note.id, p.lock) { lib -> lib.update(note.id) { x -> x.copy(lock = null) } }
+                    8 -> if (p.hidden) editLibrary { lib -> lib.update(note.id) { x -> x.copy(hidden = false) } }
+                    else toHiddenShelf { lib -> lib.update(note.id) { x -> x.copy(hidden = true) } }
                     5 -> confirmDelete(note)
                 }
                 true
@@ -630,30 +742,77 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------ passwords & the hidden shelf
+
+    private fun protectNote(note: NoteSummary) = PasswordDialogs.create(
+        this, getString(R.string.protect_title, note.title.ifBlank { getString(R.string.untitled) }), getString(R.string.protect_warning),
+    ) { lock -> editLibrary { it.update(note.id) { p -> p.copy(lock = lock) } } }
+
+    private fun protectFolder(f: Folder) = PasswordDialogs.create(
+        this, getString(R.string.protect_title, f.name), getString(R.string.protect_warning),
+    ) { lock -> editLibrary { it.updateFolder(f.id) { x -> x.copy(lock = lock) } } }
+
+    /** Removing a password needs that password. */
+    private fun unprotect(id: String, lock: com.inknotes.app.model.Lock, change: (Library) -> Unit) =
+        PasswordDialogs.check(this, getString(R.string.unprotect), getString(R.string.password_for, nameOf(id)), lock) {
+            editLibrary(change)
+            snack(getString(R.string.unprotected))
+        }
+
+    /** Put something on the hidden shelf, setting up the shelf's password the first time. */
+    private fun toHiddenShelf(change: (Library) -> Unit) {
+        if (library.hiddenShelfLock != null) {
+            editLibrary(change)
+            snack(getString(R.string.hidden_done))
+            return
+        }
+        PasswordDialogs.create(this, getString(R.string.hidden_setup_title), getString(R.string.hidden_setup_msg)) { lock ->
+            Vault.hiddenShelf = true
+            editLibrary { lib ->
+                lib.hiddenShelfLock = lock
+                change(lib)
+            }
+            snack(getString(R.string.hidden_done))
+        }
+    }
+
+    /** ⋮ → Hidden shelf: its password (chosen the first time), then the shelf. */
+    private fun openHiddenShelf() {
+        val lock = library.hiddenShelfLock
+        val open = {
+            Vault.hiddenShelf = true
+            hiddenView = true
+            backToShelf()
+        }
+        if (lock == null) {
+            PasswordDialogs.create(this, getString(R.string.hidden_setup_title), getString(R.string.hidden_setup_msg)) { l ->
+                editLibrary { it.hiddenShelfLock = l }
+                open()
+            }
+        } else if (Vault.hiddenShelf) {
+            open()
+        } else {
+            PasswordDialogs.check(this, getString(R.string.hidden_shelf), getString(R.string.hidden_enter), lock) { open() }
+        }
+    }
+
     private fun padded(v: View): View {
         val pad = (20 * resources.displayMetrics.density).toInt()
         return FrameLayout(this).apply { setPadding(pad, pad / 2, pad, 0); addView(v) }
     }
 
+    /** The note's name (never blank) and author. */
     private fun rename(note: NoteSummary) {
-        val input = EditText(this).apply {
-            setText(note.title)
-            setSelection(text.length)
-            hint = getString(R.string.untitled)
-            isSingleLine = true
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.rename)
-            .setView(padded(input))
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val title = input.text.toString().trim()
-                lifecycleScope.launch {
-                    withContext(repo.dispatcher) { repo.rename(note.id, title) }
-                    refresh()
+        val p = library.placement(note.id)
+        NameDialog.show(this, getString(R.string.rename_and_author), getString(R.string.note_name), note.title, p.author, p.authorShort) { r ->
+            lifecycleScope.launch {
+                withContext(repo.dispatcher) {
+                    repo.rename(note.id, r.name)
+                    repo.updateLibrary { lib -> lib.update(note.id) { x -> x.copy(author = r.author, authorShort = r.authorShort) } }
                 }
+                refresh()
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
     }
 
     /** Folders as an indented list: "Biology", "   Week 3", … */
@@ -725,7 +884,16 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Deleting a protected note always needs its password(s) first, then a confirmation. */
     private fun confirmDelete(note: NoteSummary) {
+        val locks = library.noteLocks(note.id)
+        if (locks.isEmpty()) askDelete(note)
+        else PasswordDialogs.checkAll(this, getString(R.string.password_needed), locks, { getString(R.string.password_for, nameOf(it)) }, remember = false) {
+            askDelete(note)
+        }
+    }
+
+    private fun askDelete(note: NoteSummary) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_note_q)
             .setMessage(R.string.delete_note_msg)
@@ -742,16 +910,26 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ notebooks
 
     private fun showFolderMenu(f: Folder, anchor: View) {
+        val locks = library.folderLocks(f.id)
+        val top = f.parentId == null
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, R.string.edit_notebook)
-            if (f.parentId == null) menu.add(0, 2, 1, R.string.new_section)
-            menu.add(0, 4, 2, R.string.share_notebook)
-            menu.add(0, 3, 3, R.string.delete)
+            if (top) menu.add(0, 2, 1, R.string.new_section)
+            menu.add(0, 5, 2, if (f.favorite) R.string.unfavorite else R.string.favorite)
+            menu.add(0, 4, 3, R.string.share_notebook)
+            menu.add(0, 6, 4, if (f.lock == null) R.string.protect else R.string.unprotect)
+            if (top) menu.add(0, 7, 5, if (f.hidden) R.string.unhide else R.string.hide)
+            menu.add(0, 3, 6, R.string.delete)
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     4 -> shareNotebook(f)
-                    1 -> showFolderDialog(f, f.parentId)
-                    2 -> showFolderDialog(null, f.id)
+                    1 -> unlockThen(locks) { showFolderDialog(f, f.parentId) }
+                    2 -> unlockThen(locks) { showFolderDialog(null, f.id) }
+                    5 -> editLibrary { lib -> lib.toggleFolderFavorite(f.id) }
+                    6 -> if (f.lock == null) unlockThen(locks) { protectFolder(f) }
+                    else unprotect(f.id, f.lock) { lib -> lib.updateFolder(f.id) { x -> x.copy(lock = null) } }
+                    7 -> if (f.hidden) editLibrary { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = false) } }
+                    else toHiddenShelf { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = true) } }
                     3 -> confirmDeleteFolder(f)
                 }
                 true
@@ -760,15 +938,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Create ([existing] null) or edit a notebook / section: name and cover colour. */
+    /**
+     * Create ([existing] null) or edit a notebook / section: its name (required), author (and
+     * a short form when too long for the shelf) and cover colour.
+     */
     private fun showFolderDialog(existing: Folder?, parentId: String?) {
         val density = resources.displayMetrics.density
-        val input = EditText(this).apply {
-            setText(existing?.name.orEmpty())
-            setSelection(text.length)
-            setHint(if (parentId == null) R.string.notebook_name else R.string.section_name)
-            isSingleLine = true
-        }
         val colors = Library.COVER_COLORS
         var color = existing?.color ?: colors[library.folders.size % colors.size]
         val swatches = ChipGroup(this).apply { setPadding(0, (12 * density).toInt(), 0, 0) }
@@ -798,39 +973,46 @@ class MainActivity : AppCompatActivity() {
             swatches.addView(v)
         }
         refreshSwatches()
-        val column = LinearLayout(this).apply {
+        val extra = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(input)
             addView(TextView(context).apply {
                 setText(R.string.cover_colour)
                 setPadding(0, (12 * density).toInt(), 0, 0)
             })
             addView(swatches)
         }
+        val section = (existing?.parentId ?: parentId) != null
         val title = when {
             existing != null -> R.string.edit_notebook
             parentId == null -> R.string.new_notebook
             else -> R.string.new_section
         }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(title)
-            .setView(padded(column))
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val name = input.text.toString().trim().ifEmpty {
-                    getString(if (parentId == null) R.string.untitled_notebook else R.string.untitled_section)
-                }
-                if (existing != null) {
-                    editLibrary { it.updateFolder(existing.id) { f -> f.copy(name = name, color = color) } }
-                } else {
-                    val f = Folder(newId(), name, color, parentId, System.currentTimeMillis())
-                    editLibrary { it.addFolder(f) }
-                }
+        NameDialog.show(
+            this, getString(title), getString(if (section) R.string.section_name else R.string.notebook_name),
+            existing?.name.orEmpty(), existing?.author.orEmpty(), existing?.authorShort.orEmpty(),
+            withAuthor = !section, extra = extra,
+        ) { r ->
+            if (existing != null) {
+                editLibrary { it.updateFolder(existing.id) { f -> f.copy(name = r.name, color = color, author = r.author, authorShort = r.authorShort) } }
+            } else {
+                // Made on the hidden shelf: it stays there.
+                val hidden = parentId == null && hiddenView && mode == Mode.HOME
+                val f = Folder(newId(), r.name, color, parentId, System.currentTimeMillis(), r.author, r.authorShort, hidden = hidden)
+                editLibrary { it.addFolder(f) }
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
     }
 
+    /** Deleting a protected notebook or section always needs its password first. */
     private fun confirmDeleteFolder(f: Folder) {
+        val locks = library.folderLocks(f.id)
+        if (locks.isEmpty()) askDeleteFolder(f)
+        else PasswordDialogs.checkAll(this, getString(R.string.password_needed), locks, { getString(R.string.password_for, nameOf(it)) }, remember = false) {
+            askDeleteFolder(f)
+        }
+    }
+
+    private fun askDeleteFolder(f: Folder) {
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.delete_folder_q, f.name))
             .setMessage(R.string.delete_folder_msg)
@@ -950,13 +1132,15 @@ class MainActivity : AppCompatActivity() {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         val inFolder = mode == Mode.NOTEBOOKS && folderId != null
         menu.findItem(R.id.action_new_folder)?.setTitle(if (inFolder) R.string.new_section else R.string.new_notebook)
-        menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME
+        menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME || hiddenView
+        menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
         return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_home -> goHome()
+            R.id.action_hidden_shelf -> openHiddenShelf()
             R.id.action_theme -> ThemeSettings.showDialog(this)
             R.id.action_new_folder -> {
                 val parent = if (mode == Mode.NOTEBOOKS) folderId else null
@@ -1061,7 +1245,7 @@ class MainActivity : AppCompatActivity() {
         private fun bindFolder(h: FolderHolder, row: Row.FolderRow) {
             val ctx: Context = h.itemView.context
             h.card.setCardBackgroundColor(row.folder.color)
-            h.name.text = row.folder.name
+            h.name.text = if (row.folder.lock != null) "\uD83D\uDD12 " + row.folder.name else row.folder.name
             val notesText = ctx.resources.getQuantityString(R.plurals.note_count, row.count, row.count)
             h.count.text = if (row.sections > 0) {
                 notesText + " · " + ctx.resources.getQuantityString(R.plurals.section_count, row.sections, row.sections)
@@ -1078,8 +1262,14 @@ class MainActivity : AppCompatActivity() {
             val tags = row.placement.tags
             h.tags.isVisible = tags.isNotEmpty()
             h.tags.text = tags.joinToString("  ") { "#$it" }
-            val bmp = note.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
-            if (bmp != null) h.thumb.setImageBitmap(bmp) else h.thumb.setImageDrawable(null)
+            // A protected note shows a padlock instead of its first page.
+            val locked = library.isNoteProtected(note.id)
+            val bmp = if (locked) null else note.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
+            when {
+                bmp != null -> { h.thumb.scaleType = ImageView.ScaleType.CENTER_CROP; h.thumb.setImageBitmap(bmp) }
+                locked -> { h.thumb.scaleType = ImageView.ScaleType.CENTER; h.thumb.setImageResource(R.drawable.ic_lock) }
+                else -> h.thumb.setImageDrawable(null)
+            }
             h.favorite.setImageResource(if (row.placement.favorite) R.drawable.ic_star else R.drawable.ic_star_outline)
             h.favorite.contentDescription = ctx.getString(if (row.placement.favorite) R.string.unfavorite else R.string.favorite)
             h.favorite.setOnClickListener { editLibrary { it.toggleFavorite(note.id) } }

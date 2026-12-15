@@ -29,6 +29,14 @@ import kotlin.math.min
  */
 class NoteShare(private val context: Context, private val repo: NoteRepository) {
 
+    /**
+     * How to print a PDF as a book: its cover ([title], [author], cover [color]) and the
+     * order of its sections and notes ([outline]; a null note id is a section).
+     */
+    class BookInfo(val title: String, val author: String, val color: Int, val outline: List<OutlineItem>)
+
+    class OutlineItem(val title: String, val level: Int, val noteId: String?)
+
     enum class Format(val mime: String, val ext: String) {
         PDF("application/pdf", "pdf"),
         IMAGES("image/png", "png"),
@@ -42,14 +50,30 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
      * Write [docs] (snapshot copies) as [format]. [title] names the files (the note, or the
      * notebook when several notes are shared). Returns the files, or empty if nothing came out.
      */
-    fun build(docs: List<NoteDocument>, title: String, format: Format, untitled: String, textLabel: String, pictureLabel: String): List<File> {
+    fun build(
+        docs: List<NoteDocument>, title: String, format: Format, untitled: String, textLabel: String, pictureLabel: String,
+        book: BookInfo? = null, labels: PdfExporter.Labels? = null,
+    ): List<File> {
         shareDir.deleteRecursively()
         shareDir.mkdirs()
         val name = { ext: String -> WebExport.fileName(title, untitled, ext) }
         return when (format) {
             Format.PDF -> {
                 val f = File(shareDir, name("pdf"))
-                withSources(docs) { sources -> FileOutputStream(f).use { PdfExporter.exportAll(sources, it) } }
+                withSources(docs) { sources ->
+                    FileOutputStream(f).use { out ->
+                        if (book != null && labels != null) {
+                            val byId = sources.associateBy { it.doc.id }
+                            val parts = book.outline.mapNotNull { item ->
+                                if (item.noteId == null) PdfExporter.Part.Section(item.title, item.level)
+                                else byId[item.noteId]?.let { PdfExporter.Part.Note(item.title.ifBlank { untitled }, item.level, it.doc) }
+                            }
+                            PdfExporter.exportBook(PdfExporter.Book(book.title.ifBlank { untitled }, book.author, book.color, parts, labels), byId, out)
+                        } else {
+                            PdfExporter.exportAll(sources, out)
+                        }
+                    }
+                }
                 listOf(f)
             }
             Format.MARKDOWN -> {

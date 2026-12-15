@@ -84,6 +84,7 @@ import com.inknotes.app.model.ShapeStyle
 import com.inknotes.app.model.StrokeTool
 import com.inknotes.app.model.TextAlign
 import com.inknotes.app.model.TextItem
+import com.inknotes.app.model.Library
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -232,9 +233,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         textController.editor.spellCheck = prefs.getBoolean(KEY_SPELLCHECK, true)
         textController.editor.onSpellCheckerMissing = { showSpellCheckerOff() }
         clipboard.addPrimaryClipChangedListener(clipListener)
+        setupDictation()
         onBackPressedDispatcher.addCallback(this, closeEditorOnBack)
 
         canvasView.listener = this
+        canvasView.confirmDelete = { delete -> askDelete(R.string.delete_item_q, R.string.delete_item_msg, delete) }
         focusPill = FocusPill(this, findViewById(R.id.canvas_container), listOf(noteInfo), ::askNotifications)
         audio = AudioController(
             this, repo, canvasView, { doc },
@@ -269,6 +272,72 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         }
 
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
+        if (noteId == null) {
+            openDocument(null)
+        } else {
+            // A protected note (or one in a protected notebook, or on the hidden shelf) shows
+            // nothing until its passwords are given.
+            canvasView.visibility = View.INVISIBLE
+            unlock(noteId) {
+                canvasView.visibility = View.VISIBLE
+                openDocument(noteId)
+            }
+        }
+    }
+
+    /** Asks for whatever passwords [noteId] needs that this visit hasn't had yet; cancel closes the note. */
+    private fun unlock(noteId: String, then: () -> Unit) {
+        lifecycleScope.launch {
+            val (lib, title) = withContext(repo.dispatcher) { repo.library() to repo.titleOf(noteId) }
+            val noteName = title?.ifBlank { null } ?: intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.untitled)
+            // Lock ids are notebook / section ids, or the note's own id.
+            val names = { id: String -> getString(R.string.password_for, lib.folder(id)?.name ?: noteName) }
+            val locks = lib.noteLocks(noteId)
+            // Keep protected and hidden pages out of the recent-apps preview and screenshots.
+            if (locks.isNotEmpty() || lib.isNoteHidden(noteId)) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            val notes = {
+                PasswordDialogs.checkAll(
+                    this@EditorActivity, getString(R.string.password_needed), locks, names,
+                    onCancel = { finish() }, onOk = then,
+                )
+            }
+            val shelf = lib.hiddenShelfLock
+            if (shelf != null && lib.isNoteHidden(noteId) && !Vault.hiddenShelf) {
+                PasswordDialogs.check(this@EditorActivity, getString(R.string.hidden_shelf), getString(R.string.hidden_enter), shelf, onCancel = { finish() }) {
+                    Vault.hiddenShelf = true
+                    notes()
+                }
+            } else {
+                notes()
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Coming back after the app was away long enough to lock: hide the page and ask again.
+        val d = doc ?: return
+        if (relocking) return
+        lifecycleScope.launch {
+            val lib = withContext(repo.dispatcher) { repo.library() }
+            val needs = lib.noteLocks(d.id).any { !Vault.isUnlocked(it.first) } ||
+                (lib.isNoteHidden(d.id) && lib.hiddenShelfLock != null && !Vault.hiddenShelf)
+            if (!needs) return@launch
+            relocking = true
+            textController.finish()
+            canvasView.visibility = View.INVISIBLE
+            unlock(d.id) {
+                relocking = false
+                canvasView.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private var relocking = false
+
+    private fun openDocument(noteId: String?) {
         lifecycleScope.launch {
             val loaded = withContext(repo.dispatcher) {
                 noteId?.let { id -> repo.markOpened(id); repo.load(id) }
@@ -277,7 +346,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 noteId ?: newId(),
                 layout = defaultLayout(),
                 paperColor = prefs.getInt(KEY_PAPER_COLOR, PaperColors.DEFAULT),
-            ).also { dirty = true }
+            ).also { doc ->
+                dirty = true
+                // The name asked for when the note was made.
+                intent.getStringExtra(EXTRA_TITLE)?.let { doc.title = it }
+            }
             doc = d
             d.pdf?.let { p ->
                 pdfCache = runCatching {
@@ -704,6 +777,63 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private lateinit var focusPill: FocusPill
 
+    private lateinit var dictation: Dictation
+    private lateinit var dictateButton: com.google.android.material.button.MaterialButton
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDictation() else {
+            dictateButton.isChecked = false
+            Snackbar.make(canvasView, R.string.dictate_no_permission, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
+    /** The microphone in the text bar: speak into the text box being edited (or a new one). */
+    private fun setupDictation() {
+        dictation = Dictation(
+            this,
+            onListening = { on ->
+                dictateButton.isChecked = on
+                dictateButton.contentDescription = getString(if (on) R.string.dictate_stop else R.string.dictate)
+                if (on) Snackbar.make(canvasView, R.string.dictate_listening, Snackbar.LENGTH_SHORT).show()
+            },
+            onProblem = { msg -> Snackbar.make(canvasView, msg, Snackbar.LENGTH_LONG).show() },
+        )
+        dictateButton = textFormatBar.findViewById(R.id.text_dictate)
+        dictateButton.setOnClickListener {
+            if (dictation.listening) {
+                dictation.stop()
+                return@setOnClickListener
+            }
+            dictateButton.isChecked = false
+            when {
+                audio.isRecording -> Snackbar.make(canvasView, R.string.dictate_recording, Snackbar.LENGTH_LONG).show()
+                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED -> startDictation()
+                else -> micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    private fun startDictation() {
+        if (doc == null) return
+        if (!dictation.available) {
+            dictateButton.isChecked = false
+            Snackbar.make(canvasView, R.string.dictate_unavailable, 8000).show()
+            return
+        }
+        if (!textController.isEditing) {
+            // Into the selected text box (at its end), or a new box near the top of the screen.
+            val box = canvasView.selectedTextBox()
+            if (box != null) {
+                textController.start(box, box.x + box.width, box.y + 100_000f)
+            } else {
+                val p = canvasView.visibleTextSpot()
+                textController.start(null, p.x, p.y)
+            }
+        }
+        dictation.start(textController.editor)
+    }
+
     private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
 
     private fun askNotifications() {
@@ -1029,7 +1159,14 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private fun shareNote() {
         val d = doc ?: return
         val copy = d.snapshotCopy()
-        ShareDialog.show(this, copy.title, notebook = false) { listOf(copy) }
+        lifecycleScope.launch {
+            val lib = withContext(repo.dispatcher) { repo.library() }
+            val p = lib.placement(d.id)
+            val title = copy.title.ifBlank { getString(R.string.untitled) }
+            val color = lib.path(p.folderId).firstOrNull()?.color ?: Library.COVER_COLORS[0]
+            val book = NoteShare.BookInfo(title, p.author, color, listOf(NoteShare.OutlineItem(title, 0, copy.id)))
+            ShareDialog.show(this@EditorActivity, copy.title, notebook = false, book = book) { listOf(copy) }
+        }
     }
 
     private fun startPdfExport() {
@@ -1126,28 +1263,55 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private fun showRenameDialog() {
         val d = doc ?: return
-        val input = EditText(this).apply {
-            setText(d.title)
-            setSelection(text.length)
-            hint = getString(R.string.untitled)
-            isSingleLine = true
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.rename)
-            .setView(padded(input))
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                d.title = input.text.toString().trim()
+        lifecycleScope.launch {
+            val p = withContext(repo.dispatcher) { repo.library().placement(d.id) }
+            NameDialog.show(
+                this@EditorActivity, getString(R.string.rename_and_author), getString(R.string.note_name),
+                d.title, p.author, p.authorShort,
+            ) { r ->
+                d.title = r.name
                 updateTitle()
                 // The Cornell topic / page header falls back to the title.
                 canvasView.invalidateBase()
                 onDocumentChanged()
+                repo.appScope.launch(repo.dispatcher) {
+                    repo.updateLibrary { lib -> lib.update(d.id) { x -> x.copy(author = r.author, authorShort = r.authorShort) } }
+                }
             }
+        }
+    }
+
+    private fun askDelete(title: Int, message: Int, delete: () -> Unit) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(R.string.delete) { _, _ -> delete() }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
+    private fun askDeleteObject() = askDelete(R.string.delete_item_q, R.string.delete_item_msg) { canvasView.deleteSelection() }
+
+    private fun askDeleteInk() = askDelete(R.string.delete_ink_q, R.string.delete_ink_msg) { canvasView.deleteLassoSelection() }
+
+    /** A protected note asks for its password (every time) before the usual "Delete?" question. */
     private fun confirmDeleteNote() {
         val d = doc ?: return
+        lifecycleScope.launch {
+            val locks = withContext(repo.dispatcher) { repo.library().noteLocks(d.id) }
+            if (locks.isEmpty()) {
+                askDeleteNote(d)
+            } else {
+                PasswordDialogs.checkAll(
+                    this@EditorActivity, getString(R.string.password_needed), locks,
+                    { getString(R.string.password_for, d.title.ifBlank { getString(R.string.untitled) }) },
+                    remember = false,
+                ) { askDeleteNote(d) }
+            }
+        }
+    }
+
+    private fun askDeleteNote(d: NoteDocument) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_note_q)
             .setMessage(R.string.delete_note_msg)
@@ -1429,8 +1593,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 else -> canvasView.clearObjectSelection()
             }
             KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> return when {
-                canvasView.hasObjectSelection -> { canvasView.deleteSelection(); true }
-                canvasView.hasLassoSelection -> { canvasView.deleteLassoSelection(); true }
+                canvasView.hasObjectSelection -> { askDeleteObject(); true }
+                canvasView.hasLassoSelection -> { askDeleteInk(); true }
                 else -> false
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -1580,7 +1744,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         lassoMore = findViewById(R.id.lasso_more)
         lassoMore.setOnClickListener { showSmartInkMenu(it) }
         lassoDuplicate.setOnClickListener { canvasView.duplicateLassoSelection() }
-        lassoDelete.setOnClickListener { canvasView.deleteLassoSelection() }
+        lassoDelete.setOnClickListener { askDeleteInk() }
     }
 
     /** Dark pages follow the theme (and the menu switch); the open text box matches them. */
@@ -1612,6 +1776,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     }
 
     private fun onTextStateChanged() {
+        if (!textController.isEditing && ::dictation.isInitialized && dictation.listening) dictation.stop()
         updateBackHandling()
         refreshOptionsBar()
     }
@@ -1699,6 +1864,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     override fun onPause() {
         super.onPause()
+        if (::dictation.isInitialized) dictation.stop()
         textController.finish()
         autosaveJob?.cancel()
         save()
@@ -1834,7 +2000,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             Color.argb(0x66, 0xFF, 0x91, 0x00),
         )
 
-        fun intent(context: Context, noteId: String?) =
-            Intent(context, EditorActivity::class.java).putExtra(EXTRA_NOTE_ID, noteId)
+        const val EXTRA_TITLE = "title"
+
+        /** Open [noteId] (null: a new note). [title] names a note that doesn't exist yet. */
+        fun intent(context: Context, noteId: String?, title: String? = null) =
+            Intent(context, EditorActivity::class.java).putExtra(EXTRA_NOTE_ID, noteId).putExtra(EXTRA_TITLE, title)
     }
 }

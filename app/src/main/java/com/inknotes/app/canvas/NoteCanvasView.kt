@@ -102,6 +102,9 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     var listener: Listener? = null
+
+    /** Asks before the × button deletes the selected object; calls the block on "Delete". */
+    var confirmDelete: ((delete: () -> Unit) -> Unit)? = null
     var bitmapProvider: BitmapProvider = BitmapProvider { null }
 
     var document: NoteDocument? = null
@@ -194,6 +197,9 @@ class NoteCanvasView @JvmOverloads constructor(
     private var ty = 0f
     private val minScale get() = density * 0.25f
     private val maxScale get() = density * 8f
+
+    /** The page point near the top middle of what is on screen (where a new text box goes). */
+    fun visibleTextSpot(): android.graphics.PointF = android.graphics.PointF(toPageX(width * 0.15f), toPageY(height * 0.3f))
 
     private fun toPageX(sx: Float) = (sx - tx) / scale
     private fun toPageY(sy: Float) = (sy - ty) / scale
@@ -1831,7 +1837,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 val o = activeObj
                 if (b != null && hypot(x - pressedButtonX, y - pressedButtonY) < handleTouchRadius) {
                     when (b) {
-                        Button.DELETE -> deleteSelection()
+                        Button.DELETE -> confirmDelete?.invoke { deleteSelection() } ?: deleteSelection()
                         Button.PIN -> o?.let { setPinned(it, true) }
                         Button.UNPIN_BADGE -> o?.let { setPinned(it, false) }
                         Button.CROP_BADGE -> (o as? ImageItem)?.let { startCrop(it) }

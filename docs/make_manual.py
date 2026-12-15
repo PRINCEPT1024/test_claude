@@ -231,7 +231,9 @@ FREE_FEATURES = [
              "The <b>Home</b> bookshelf has two parts. The upper shelves hold your <b>Notebooks</b> as "
              "hardcover books in their cover colours; the lower shelves hold <b>Loose notes</b>, the notes "
              "that are not in any notebook, as paper booklets with a small preview of the first page. A red "
-             "ribbon marks a favourite.",
+             "ribbon with a gilt star, hanging down the cover, marks a favourite notebook or note. The author "
+             "is printed on the cover in gilt (on a notebook) or in italics under the title (on a note). A brass "
+             "padlock shows that a book is protected with a password (see A14).",
              "Each part starts sorted A–Z by name. Numbers sort the way you count (<i>Week 2</i> before "
              "<i>Week 10</i>), and capital letters and accents do not change the order.",
              "To change the order, tap the brass-edged tag under a part’s nameplate (for example "
@@ -248,25 +250,36 @@ FREE_FEATURES = [
              "(or <b>Section of …</b>), so you always know where you are. Tap the <b>house</b> button in the "
              "top bar, or the <b>Home</b> tab, to go straight back to the bookshelf; the back arrow goes up "
              "one level.",
-             "Tap <b>New notebook</b>, give it a name (for example <i>Biology</i>) and choose a cover colour.",
+             "Tap <b>New notebook</b>. A name is required (the OK button stays grey until you type one), for "
+             "example <i>Biology</i>. You can also add an <b>Author</b>, and choose a cover colour. "
+             "<b>New note</b> asks for the note’s name (and author) in the same way before the note opens; "
+             "imported PDFs and pictures are offered their file name, which you can change.",
+             "If the author’s name is longer than 16 letters, a third box appears: <b>Short name for the "
+             "shelf</b>, for example <i>G. G. Márquez</i> for <i>Gabriel García Márquez</i>. It is required "
+             "then; the shelf shows the short name, while printed books and PDFs show the full name.",
              "Open the notebook and use <b>New section</b> to split it up (for example <i>Week 3</i>). "
              "<b>New note</b> inside a notebook or section puts the note there.",
              "Inside a notebook or section, the line at the top of the list (for example "
              "<i>Modified: newest first</i>) shows how its sections and notes are ordered; tap it to choose "
              "title A–Z or Z–A, last modified or date created, newest or oldest first. The same order is "
              "used for <b>All notes</b>, <b>Favourites</b> and tag lists.",
-             "Long-press a note for <b>Rename</b>, <b>Move to notebook…</b>, <b>Tags…</b>, "
-             "<b>Add to favourites</b>, <b>Share or export…</b> and <b>Delete</b>.",
+             "Long-press a note for <b>Name &amp; author…</b>, <b>Move to notebook…</b>, <b>Tags…</b>, "
+             "<b>Add to favourites</b>, <b>Share or export…</b>, <b>Protect with password…</b>, "
+             "<b>Move to hidden shelf</b> and <b>Delete</b>.",
              "In <b>Tags…</b> type tags separated by commas or #, for example <i>exam, chapter 3</i>.",
              "Tap the ☆ on any note to pin it to <b>Favourites</b>. <b>Recent</b> lists notes in the order "
              "you last opened them.",
-             "Long-press a notebook or section for <b>Rename &amp; cover…</b>, <b>Share notebook…</b> or "
-             "<b>Delete</b>.",
+             "Long-press a notebook or section for <b>Rename &amp; cover…</b> (name, author and colour), "
+             "<b>Add to favourites</b>, <b>Share notebook…</b>, <b>Protect with password…</b>, "
+             "<b>Move to hidden shelf</b> (notebooks) or <b>Delete</b>. Favourite notebooks are listed first "
+             "in the <b>Favourites</b> tab.",
+             "Every delete asks first, in a pop-up, before anything is removed.",
          ],
          how_it_works=[
              "Notebooks and sections are folders stored on your phone. A note belongs to at most one folder; "
              "tags are labels, so a note can carry any number of them.",
-             "Deleting a notebook or section never deletes notes: its notes and sections move up one level.",
+             "Deleting a notebook or section never deletes notes: its notes and sections move up one level, "
+             "keeping the notebook’s password and hidden-shelf place if it had them.",
              "Tags are stored in lower case without duplicates, so <i>Exam</i> and <i>exam</i> are the same tag.",
              "A notebook counts as modified when any note in it, or in one of its sections, changes; an empty "
              "notebook counts from the day it was made. Equal dates fall back to A–Z.",
@@ -339,7 +352,14 @@ FREE_FEATURES = [
          what="Send a note or a whole notebook to anyone, in the format that suits them.",
          how_to=[
              "Choose <b>Share or export…</b> and pick a format:",
-             "<b>PDF</b>: every page exactly as it looks, including PDF backgrounds, pictures and ink.",
+             "<b>PDF</b>: every page exactly as it looks, including PDF backgrounds, pictures and ink. You "
+             "are then asked how the PDF should look (below).",
+             "<b>Like a book</b>: page 1 is a <b>cover</b> in the notebook’s colour with the title and "
+             "<i>by</i> author; then a <b>Contents</b> page listing every note (and section) in order with "
+             "its page number; then each note starts on its own <b>title page</b> showing just its name, "
+             "like a new chapter, followed by its pages. Sections get a title page too, and pages are "
+             "numbered at the foot.",
+             "<b>Plain</b>: just the note pages, with nothing added (no cover, contents or title pages).",
              "<b>Pictures (one per page)</b>: PNG images, good for messaging apps.",
              "<b>Markdown text</b>: typed text with headings, lists and checklists kept, for other notes apps.",
              "<b>Web page (opens in any browser)</b>: a single .html file with the pages and text inside. "
@@ -347,6 +367,11 @@ FREE_FEATURES = [
              "Android’s share sheet opens: send it by email, chat, Drive, Bluetooth and so on.",
          ],
          how_it_works=[
+             "A book follows the order you see in the notebook: its own notes first, then each section with "
+             "its notes, using the sort order you chose (see A1). The contents runs over as many pages as it "
+             "needs, and its page numbers count the cover and contents pages.",
+             "A note or notebook with a password asks for it before it can be shared. Notes moved to the "
+             "hidden shelf are left out of a notebook’s book.",
              "Everything is produced on the phone; nothing is uploaded by InkNotes itself.",
              "The web page is a self-contained file, not a hosted link. To get a link, upload the file to "
              "Drive (or similar) from the share sheet and share that link.",
@@ -515,6 +540,67 @@ FREE_FEATURES = [
          ],
          good="Reviewing flashcards, and the whole Today screen, is free and works offline. Only "
               "<i>making</i> flashcards with Claude (B2) needs an API key."),
+    dict(num="A13", title="Dictation: type by speaking", group="free",
+         where="In a note: the <b>microphone</b> button at the start of the text bar (shown with the "
+               "<b>Text</b> tool or while typing in a text box)",
+         what="Speak instead of typing. Your words appear in the text box at the cursor as you say them.",
+         how_to=[
+             "Tap into a text box (or select one), then tap the microphone in the text bar. With no text box "
+             "open, a new one is started near the top of the screen.",
+             "The first time, allow InkNotes to use the microphone.",
+             "Speak normally. Words appear as they are recognised and are corrected as "
+             "you go on; a pause ends a sentence and listening carries on for the next one.",
+             "Tap the microphone again (it is highlighted while listening) to stop. Closing the text box or "
+             "leaving the note also stops it.",
+             "Say punctuation such as <i>comma</i> or <i>full stop</i> if your phone’s speech service "
+             "supports it; spacing and capitals at the start of sentences are added for you.",
+         ],
+         how_it_works=[
+             "Uses the phone’s own speech service (Google’s on most phones), in your phone’s language. "
+             "Depending on the phone this happens on the device or through Google’s servers; InkNotes itself "
+             "sends nothing.",
+             "After about four silent pauses in a row it stops by itself, so the microphone is not left on.",
+             "Dictation and audio recording can’t run at the same time, since both need the microphone.",
+         ],
+         good="If the button says speech typing isn’t available, install or enable the Google app / Speech "
+              "Services, or use the microphone key on your keyboard (Gboard) instead."),
+    dict(num="A14", title="Privacy: passwords, the hidden shelf and safe deleting", group="free",
+         where="Long-press a book → <b>Protect with password…</b> / <b>Move to hidden shelf</b>. "
+               "Home ⋮ → <b>Hidden shelf</b>",
+         what="Keep private notebooks and notes behind a password of their own, and keep some of them off "
+              "the bookshelf entirely, on a hidden shelf that only opens with its password.",
+         how_to=[
+             "<b>Protect a notebook or note:</b> long-press it → <b>Protect with password…</b>, type a "
+             "password (at least 4 characters) twice and tap <b>Set password</b>. Each notebook or note has "
+             "its own password. On the shelf it gets a brass padlock and its first page is no longer shown.",
+             "Opening, sharing, renaming or moving a protected item asks for its password. Once given, "
+             "it stays open while you use the app and locks again when the app has been in the background "
+             "for more than a minute.",
+             "A protected notebook also guards everything inside it, including its sections and notes.",
+             "To remove a password: long-press → <b>Remove password</b> (asks for it first).",
+             "<b>Hidden shelf:</b> long-press a notebook or loose note → <b>Move to hidden shelf</b>. The "
+             "first time, choose the hidden shelf’s password. Hidden items disappear from the bookshelf, "
+             "the lists, search, Today and Ask my notes.",
+             "To see them: Home ⋮ → <b>Hidden shelf</b> and enter its password. The shelf looks the same, "
+             "with <i>Hidden notebooks</i> and <i>Hidden notes</i>. Long-press an item → <b>Return to the "
+             "bookshelf</b> to bring it back. The back arrow or the house button leaves the hidden shelf.",
+             "<b>Deleting:</b> every delete in the app asks for confirmation in a pop-up: notes, notebooks, "
+             "sections, recordings, flashcards, and on the page the × on a picture, shape or text box, the "
+             "lasso’s delete and the keyboard’s Delete key. A protected notebook or note always asks for its "
+             "password before the confirmation, even if it is already open.",
+         ],
+         how_it_works=[
+             "Passwords are never stored. The app keeps a salted PBKDF2-SHA256 fingerprint of each one and "
+             "checks what you type against it.",
+             "This is a lock inside the app, not encryption: the files themselves are stored as usual, and "
+             "they are included in backups. Anyone with full access to the phone’s storage or to a backup "
+             "file could read them.",
+             "Protected and hidden pages are kept out of Android’s recent-apps preview and screenshots, and "
+             "out of AI features and the Today queue.",
+             "Search finds a protected note by its title only, never by its contents.",
+         ],
+         good="A forgotten password cannot be recovered or reset, for a book or for the hidden shelf. Choose "
+              "ones you will remember."),
 ]
 
 KEY_FEATURES = [
@@ -646,7 +732,7 @@ def build(path):
         [[Badge("PART A · FREE", FREE, FREE_BG), Spacer(1, 6),
           P("<b>Works without a Claude API key</b>"), Spacer(1, 3),
           P("Notebooks, search, backup, PDF import, sharing, audio, transcription, handwriting to text, "
-            "maths, smart ink, focus mode and the review queue. 12 features.", "small")],
+            "maths, smart ink, focus mode, the review queue, dictation and privacy. 14 features.", "small")],
          [Badge("PART B · NEEDS API KEY", KEY, KEY_BG), Spacer(1, 6),
           P("<b>Needs your own Claude API key</b>"), Spacer(1, 3),
           P("AI study tools powered by Claude: Cornell cues and summaries, flashcards, quizzes, "
@@ -691,6 +777,8 @@ def build(path):
         ("A10", "Smart ink", "Hold pen still; Lasso → Smart", "No"),
         ("A11", "Focus mode and Pomodoro", "Note → timer; Home → Today", "No"),
         ("A12", "Today review queue", "Home → Today", "No"),
+        ("A13", "Dictation (speech to text)", "Text bar → microphone", "Phone-dependent"),
+        ("A14", "Passwords and hidden shelf", "Long-press a book; Home ⋮", "No"),
     ]
     overview_key = [
         ("B1", "Cornell cues and summary", "Note → Study", "Yes"),
@@ -821,7 +909,12 @@ def build(path):
                       "Open Automatic backup… and tap Change file to pick the location again (Drive access may "
                       "have been revoked)."],
                      ["Another note is already recording", "Stop that recording first; one note records at a "
-                      "time."]],
+                      "time."],
+                     ["Speech typing isn’t available on this phone",
+                      "Install or enable the Google app / Speech Services, or use your keyboard’s microphone key."],
+                     ["Wrong password", "Passwords are case-sensitive. A forgotten password can’t be reset."],
+                     ["A notebook asks for a password again",
+                      "Unlocks are forgotten after a minute in the background, so the password is asked again."]],
                     [70 * mm, cw - 70 * mm], accent=FREE)]
 
     doc.multiBuild(story)

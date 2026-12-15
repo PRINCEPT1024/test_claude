@@ -270,7 +270,7 @@
     <string name="untitled_section">Untitled section</string>
     <string name="cover_colour">Cover colour</string>
     <string name="delete_folder_q">Delete “%s”?</string>
-    <string name="delete_folder_msg">Its notes and sections are kept and move up a level.</string>
+    <string name="delete_folder_msg">Its notes and sections are kept and move up a level, keeping its password if it has one.</string>
 
     <!-- Backup -->
     <string name="backup_now">Back up now…</string>
@@ -506,4 +506,67 @@
         <item quantity="one">%1$s — written yesterday</item>
         <item quantity="other">%1$s — written %2$d days ago</item>
     </plurals>
+
+    <!-- Names and authors -->
+    <string name="note_name">Note name</string>
+    <string name="author_optional">Author (optional)</string>
+    <string name="author_short">Short name for the shelf</string>
+    <string name="author_short_help">This author is too long for a book on the shelf. Give a shorter form (up to %d letters), for example initials and surname.</string>
+    <string name="name_required">A name is needed</string>
+    <string name="rename_and_author">Name &amp; author…</string>
+
+    <!-- Passwords, protection and the hidden shelf -->
+    <string name="password">Password</string>
+    <string name="password_again">Password again</string>
+    <string name="password_set">Set password</string>
+    <string name="password_too_short">Use at least %d characters</string>
+    <string name="password_mismatch">The two passwords are not the same</string>
+    <string name="unlock">Unlock</string>
+    <string name="password_wrong">Wrong password</string>
+    <string name="password_needed">Password needed</string>
+    <string name="password_for">Enter the password for “%s”.</string>
+    <string name="protect">Protect with password…</string>
+    <string name="unprotect">Remove password</string>
+    <string name="unprotected">Password removed</string>
+    <string name="protect_title">Password for “%s”</string>
+    <string name="protect_warning">It will be needed to open, share, edit or delete it. Choose one you will remember: a forgotten password cannot be recovered or reset.</string>
+    <string name="hide">Move to hidden shelf</string>
+    <string name="unhide">Return to the bookshelf</string>
+    <string name="hidden_done">Moved to the hidden shelf (⋮ → Hidden shelf)</string>
+    <string name="hidden_shelf">Hidden shelf</string>
+    <string name="hidden_shelf_subtitle">Opened with its password</string>
+    <string name="hidden_enter">Enter the hidden shelf’s password.</string>
+    <string name="hidden_setup_title">Set up the hidden shelf</string>
+    <string name="hidden_setup_msg">Hidden notebooks and notes leave the bookshelf, the lists, search and Today, and are only seen here, with this password. A forgotten password cannot be recovered or reset.</string>
+    <string name="shelf_hidden_notebooks">Hidden notebooks</string>
+    <string name="shelf_hidden_notes">Hidden notes</string>
+    <string name="shelf_hidden_empty">Nothing hidden here yet</string>
+    <string name="shelf_hidden_empty_hint">Long-press a book on the bookshelf → Move to hidden shelf</string>
+    <string name="shelf_protected">protected with a password</string>
+    <string name="shelf_by">by %s</string>
+
+    <!-- Printing as a book -->
+    <string name="pdf_style_title">How should the PDF look?</string>
+    <string name="pdf_book">Like a book: cover, contents with page numbers, and a title page before each note</string>
+    <string name="pdf_book_note">Like a book: cover, contents and a title page</string>
+    <string name="pdf_plain">Plain: just the pages, nothing added</string>
+    <string name="book_contents">Contents</string>
+    <string name="book_section">Section</string>
+    <string name="book_by">by %s</string>
+
+    <!-- Deleting on the page -->
+    <string name="delete_item_q">Delete this item?</string>
+    <string name="delete_item_msg">The selected picture, shape or text box will be removed. You can bring it back with Undo.</string>
+    <string name="delete_ink_q">Delete the selected writing?</string>
+    <string name="delete_ink_msg">The lassoed ink will be removed. You can bring it back with Undo.</string>
+
+    <!-- Dictation -->
+    <string name="dictate">Dictate</string>
+    <string name="dictate_stop">Stop dictation</string>
+    <string name="dictate_listening">Listening… speak, then pause. Tap the microphone again to stop.</string>
+    <string name="dictate_unavailable">Speech typing isn’t available on this phone. Install or enable Google’s speech services, or use the microphone on your keyboard.</string>
+    <string name="dictate_no_permission">Dictation needs the microphone</string>
+    <string name="dictate_failed">Dictation stopped: the speech service didn’t answer (no connection, or the microphone is busy)</string>
+    <string name="dictate_recording">Stop the audio recording first; both need the microphone</string>
+    <string name="dictate_no_text">Open a text box first, then tap the microphone</string>
 </resources>

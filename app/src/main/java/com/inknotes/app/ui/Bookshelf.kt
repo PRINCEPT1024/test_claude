@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.inknotes.app.R
+import com.inknotes.app.model.Authors
 import com.inknotes.app.model.Folder
 import com.inknotes.app.model.NoteSummary
 import com.inknotes.app.model.Shelf
@@ -44,7 +45,8 @@ import kotlin.random.Random
 data class ShelfNotebook(val folder: Folder, val notes: Int, val sections: Int)
 
 /** A loose note standing on the shelf. */
-data class ShelfNote(val note: NoteSummary, val favorite: Boolean)
+/** A loose note on the shelf: [author] is already the shelf form; [locked] hides its first page. */
+data class ShelfNote(val note: NoteSummary, val favorite: Boolean, val author: String = "", val locked: Boolean = false)
 
 /** What the bookshelf asks the screen to do. */
 interface ShelfActions {
@@ -252,6 +254,7 @@ class ShelfRowView(context: Context, private val actions: ShelfActions, private 
     private var items: List<Any> = emptyList()
     private var last = false
     private var emptySection: Shelf.Section? = null
+    private var emptyHidden = false
 
     private val gap = Shelf.GAP_DP * d
     private val side = Shelf.SIDE_DP * d
@@ -294,7 +297,7 @@ class ShelfRowView(context: Context, private val actions: ShelfActions, private 
                     book.setOnLongClickListener { actions.notebookMenu(item.folder, it); true }
                 }
                 is ShelfNote -> {
-                    book.showNote(item, thumbs.get(item.note))
+                    book.showNote(item, if (item.locked) null else thumbs.get(item.note))
                     book.setOnClickListener { actions.openNote(item.note) }
                     book.setOnLongClickListener { actions.noteMenu(item.note, it); true }
                 }
@@ -304,10 +307,11 @@ class ShelfRowView(context: Context, private val actions: ShelfActions, private 
         invalidate()
     }
 
-    fun bindEmpty(section: Shelf.Section) {
+    fun bindEmpty(section: Shelf.Section, hidden: Boolean = false) {
         items = emptyList()
         removeAllViews()
         emptySection = section
+        emptyHidden = hidden
         isClickable = true
         val text = context.getString(
             if (section == Shelf.Section.NOTEBOOKS) R.string.shelf_no_notebooks else R.string.shelf_no_notes,
@@ -415,8 +419,20 @@ class ShelfRowView(context: Context, private val actions: ShelfActions, private 
         }
 
         emptySection?.let { s ->
-            val label = context.getString(if (s == Shelf.Section.NOTEBOOKS) R.string.shelf_empty_notebooks else R.string.shelf_empty_notes)
-            val hint = context.getString(if (s == Shelf.Section.NOTEBOOKS) R.string.shelf_empty_notebooks_hint else R.string.shelf_empty_notes_hint)
+            val label = context.getString(
+                when {
+                    emptyHidden -> R.string.shelf_hidden_empty
+                    s == Shelf.Section.NOTEBOOKS -> R.string.shelf_empty_notebooks
+                    else -> R.string.shelf_empty_notes
+                },
+            )
+            val hint = context.getString(
+                when {
+                    emptyHidden -> R.string.shelf_hidden_empty_hint
+                    s == Shelf.Section.NOTEBOOKS -> R.string.shelf_empty_notebooks_hint
+                    else -> R.string.shelf_empty_notes_hint
+                },
+            )
             val mid = surfTop / 2f
             c.drawText(label, w / 2f, mid, textPaint)
             c.drawText(hint, w / 2f, mid + 20f * d, hintPaint)
@@ -752,7 +768,13 @@ class BookView(context: Context) : View(context) {
         heightFactor = 0.88f + (abs(b.folder.id.hashCode()) % 13) / 100f
         val res = context.resources
         val notes = res.getQuantityString(R.plurals.note_count, b.notes, b.notes)
-        contentDescription = context.getString(R.string.shelf_notebook_desc, b.folder.name, notes)
+        val author = Authors.shelfName(b.folder.author, b.folder.authorShort)
+        contentDescription = buildString {
+            append(context.getString(R.string.shelf_notebook_desc, b.folder.name, notes))
+            if (author.isNotEmpty()) append(", ").append(context.getString(R.string.shelf_by, author))
+            if (b.folder.favorite) append(", ").append(context.getString(R.string.favorite))
+            if (b.folder.lock != null) append(", ").append(context.getString(R.string.shelf_protected))
+        }
         layoutKey = ""
         invalidate()
     }
@@ -762,10 +784,16 @@ class BookView(context: Context) : View(context) {
         notebook = null
         thumb = bmp
         heightFactor = 0.80f + (abs(n.note.id.hashCode()) % 9) / 100f
-        contentDescription = context.getString(
-            if (n.favorite) R.string.shelf_note_fav_desc else R.string.shelf_note_desc,
-            n.note.title.ifBlank { context.getString(R.string.untitled) },
-        )
+        contentDescription = buildString {
+            append(
+                context.getString(
+                    if (n.favorite) R.string.shelf_note_fav_desc else R.string.shelf_note_desc,
+                    n.note.title.ifBlank { context.getString(R.string.untitled) },
+                ),
+            )
+            if (n.author.isNotEmpty()) append(", ").append(context.getString(R.string.shelf_by, n.author))
+            if (n.locked) append(", ").append(context.getString(R.string.shelf_protected))
+        }
         layoutKey = ""
         invalidate()
     }
@@ -824,13 +852,15 @@ class BookView(context: Context) : View(context) {
         val depth = 6f * d
         val color = b.folder.color
         val dark = ColorUtils.blendARGB(color, Color.BLACK, 0.35f)
-        drawBlock(c, 0f, depth, dark, ShelfArt.PAGES, 4)
+        // Room above the book for a ribbon marker; every notebook keeps it so their tops still vary naturally.
+        val top = 8f * d
+        drawBlock(c, top, depth, dark, ShelfArt.PAGES, 4)
 
-        val cover = RectF(0f, depth, w - depth, h)
+        val cover = RectF(0f, top + depth, w - depth, h)
         val hinge = cover.width() * 0.11f
         // The spine wraps over the top edge at the left.
         path.reset()
-        path.moveTo(0f, depth); path.lineTo(depth, 0f); path.lineTo(depth + hinge, 0f); path.lineTo(hinge, depth); path.close()
+        path.moveTo(0f, top + depth); path.lineTo(depth, top); path.lineTo(depth + hinge, top); path.lineTo(hinge, top + depth); path.close()
         paint.color = dark
         c.drawPath(path, paint)
 
@@ -897,15 +927,156 @@ class BookView(context: Context) : View(context) {
         val res = context.resources
         val cx = (hinge + cover.right) / 2f
         var y = label.bottom + 18f * d
+        val author = Authors.shelfName(b.folder.author, b.folder.authorShort)
+        if (author.isNotEmpty()) {
+            // The author in gilt italic, as stamped on a cover.
+            val ap = TextPaint(smallPaint).apply {
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+                textSize = 10f * d
+                letterSpacing = 0.02f
+            }
+            c.drawText(TextUtils.ellipsize(author, ap, labelW, TextUtils.TruncateAt.END).toString(), cx, y, ap)
+            y += 15f * d
+        }
         val lines = buildList {
             add(res.getQuantityString(R.plurals.note_count, b.notes, b.notes).uppercase())
             if (b.sections > 0) add(res.getQuantityString(R.plurals.section_count, b.sections, b.sections).uppercase())
         }
+        val locked = b.folder.lock != null
+        val bottomLimit = if (locked) cover.bottom - cover.height() * 0.24f else cover.bottom - 12f * d
         for (t in lines) {
-            if (y > cover.bottom - 12f * d) break
+            if (y > bottomLimit) break
             c.drawText(TextUtils.ellipsize(t, smallPaint, labelW, TextUtils.TruncateAt.END).toString(), cx, y, smallPaint)
             y += 12f * d
         }
+
+        // A protected notebook is held shut by a strap and a brass padlock across the fore-edge.
+        if (locked) {
+            val sy = cover.bottom - cover.height() * 0.15f
+            val sh = 11f * d
+            val sl = cover.right - cover.width() * 0.3f
+            paint.color = 0x66000000
+            c.drawRect(sl, sy - sh / 2f + 1.2f * d, w, sy + sh / 2f + 1.2f * d, paint)
+            // Tan leather, so the strap shows on any cover colour.
+            val strap = 0xFF6B4423.toInt()
+            paint.color = Color.BLACK // opaque: the paint's alpha also dims a shader
+            paint.shader = LinearGradient(0f, sy - sh / 2f, 0f, sy + sh / 2f, ColorUtils.blendARGB(strap, Color.WHITE, 0.15f), ColorUtils.blendARGB(strap, Color.BLACK, 0.35f), Shader.TileMode.CLAMP)
+            c.drawRect(sl, sy - sh / 2f, w, sy + sh / 2f, paint)
+            paint.shader = null
+            line.color = 0x55FFFFFF
+            line.strokeWidth = 0.6f * d
+            line.pathEffect = android.graphics.DashPathEffect(floatArrayOf(2f * d, 1.6f * d), 0f)
+            c.drawLine(sl + 2f * d, sy - sh / 2f + 1.6f * d, w, sy - sh / 2f + 1.6f * d, line)
+            c.drawLine(sl + 2f * d, sy + sh / 2f - 1.6f * d, w, sy + sh / 2f - 1.6f * d, line)
+            line.pathEffect = null
+            drawPadlock(c, cover.right - cover.width() * 0.17f, sy, min(20f * d, cover.width() * 0.24f))
+        }
+
+        if (b.folder.favorite) drawRibbon(c, cover.right - 10.5f * d, top + depth * 0.6f, cover.top, cover.top + cover.height() * 0.42f)
+    }
+
+    /**
+     * The favourite mark: a red ribbon bookmark tucked into the top of the pages at [x] (from
+     * [pagesTop]) that falls over the front of the cover from [coverTop] to a notched end at [end].
+     */
+    private fun drawRibbon(c: Canvas, x: Float, pagesTop: Float, coverTop: Float, end: Float) {
+        val rw = 9f * d
+        val dark = ColorUtils.blendARGB(ShelfArt.RIBBON, Color.BLACK, 0.4f)
+        // The part tucked between the pages, seen above the cover.
+        path.reset()
+        path.moveTo(x, pagesTop)
+        path.lineTo(x, 1f * d)
+        path.lineTo(x + rw, 1f * d)
+        path.lineTo(x + rw, coverTop)
+        path.close()
+        paint.color = dark
+        c.drawPath(path, paint)
+        // Its shadow on the cover.
+        path.reset()
+        path.moveTo(x + 1.5f * d, coverTop)
+        path.lineTo(x + rw + 1.5f * d, coverTop)
+        path.lineTo(x + rw + 1.5f * d, end + 2f * d)
+        path.lineTo(x + rw / 2f + 1.5f * d, end - rw * 0.55f + 2f * d)
+        path.lineTo(x + 1.5f * d, end + 2f * d)
+        path.close()
+        paint.color = 0x55000000
+        c.drawPath(path, paint)
+        // The ribbon down the cover, satin-lit, with a swallowtail end.
+        path.reset()
+        path.moveTo(x, coverTop)
+        path.lineTo(x + rw, coverTop)
+        path.lineTo(x + rw, end)
+        path.lineTo(x + rw / 2f, end - rw * 0.55f)
+        path.lineTo(x, end)
+        path.close()
+        paint.color = Color.BLACK // opaque: the paint's alpha also dims a shader
+        paint.shader = LinearGradient(
+            x, 0f, x + rw, 0f,
+            intArrayOf(ColorUtils.blendARGB(ShelfArt.RIBBON, Color.WHITE, 0.18f), ShelfArt.RIBBON, dark), floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+        c.drawPath(path, paint)
+        paint.shader = null
+        // A small gilt star stamped near the end.
+        drawStar(c, x + rw / 2f, end - rw * 1.5f, rw * 0.36f)
+    }
+
+    private fun drawStar(c: Canvas, cx: Float, cy: Float, r: Float) {
+        path.reset()
+        for (i in 0 until 10) {
+            val rr = if (i % 2 == 0) r else r * 0.45f
+            val a = Math.toRadians(-90.0 + i * 36.0)
+            val px = cx + (rr * kotlin.math.cos(a)).toFloat()
+            val py = cy + (rr * kotlin.math.sin(a)).toFloat()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+        paint.color = ShelfArt.GILT
+        c.drawPath(path, paint)
+    }
+
+    /** A small brass padlock [size] wide, its body centred on ([cx], [cy]). */
+    private fun drawPadlock(c: Canvas, cx: Float, cy: Float, size: Float) {
+        val bw = size
+        val bh = size * 0.82f
+        val body = RectF(cx - bw / 2f, cy - bh * 0.35f, cx + bw / 2f, cy + bh * 0.65f)
+        // Shackle.
+        line.strokeWidth = size * 0.16f
+        line.strokeCap = Paint.Cap.ROUND
+        line.color = ShelfArt.BRASS_DARK
+        val sr = bw * 0.3f
+        val arc = RectF(cx - sr, body.top - sr * 1.55f, cx + sr, body.top + sr * 0.45f)
+        c.drawArc(arc, 180f, 180f, false, line)
+        c.drawLine(cx - sr, arc.centerY(), cx - sr, body.top + 1f, line)
+        c.drawLine(cx + sr, arc.centerY(), cx + sr, body.top + 1f, line)
+        line.color = ShelfArt.BRASS_LIGHT
+        line.strokeWidth = size * 0.06f
+        c.drawArc(RectF(arc).apply { inset(-size * 0.02f, -size * 0.02f) }, 200f, 60f, false, line)
+        line.strokeCap = Paint.Cap.BUTT
+        // Body.
+        paint.color = 0x66000000
+        c.drawRoundRect(RectF(body).apply { offset(0.8f * d, 1.2f * d) }, size * 0.14f, size * 0.14f, paint)
+        paint.color = Color.BLACK // opaque: the paint's alpha also dims a shader
+        paint.shader = LinearGradient(
+            body.left, body.top, body.right, body.bottom,
+            intArrayOf(ShelfArt.BRASS_LIGHT, ShelfArt.BRASS, ShelfArt.BRASS_DARK), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+        )
+        c.drawRoundRect(body, size * 0.14f, size * 0.14f, paint)
+        paint.shader = null
+        line.color = ShelfArt.BRASS_DARK
+        line.strokeWidth = 0.6f * d
+        c.drawRoundRect(body, size * 0.14f, size * 0.14f, line)
+        // Keyhole.
+        paint.color = 0xFF3A2A0C.toInt()
+        val ky = body.top + body.height() * 0.42f
+        c.drawCircle(cx, ky, size * 0.09f, paint)
+        path.reset()
+        path.moveTo(cx - size * 0.05f, ky)
+        path.lineTo(cx + size * 0.05f, ky)
+        path.lineTo(cx + size * 0.08f, ky + size * 0.3f)
+        path.lineTo(cx - size * 0.08f, ky + size * 0.3f)
+        path.close()
+        c.drawPath(path, paint)
     }
 
     // ------------------------------------------------------------------ loose note
@@ -939,7 +1110,14 @@ class BookView(context: Context) : View(context) {
         c.save()
         c.clipRect(pic)
         val bmp = thumb
-        if (bmp != null && !bmp.isRecycled) {
+        if (n.locked) {
+            // A protected note keeps its first page to itself: plain card with a padlock.
+            paint.color = Color.BLACK // opaque: the paint's alpha also dims a shader
+            paint.shader = LinearGradient(0f, pic.top, 0f, pic.bottom, 0xFFF1EADB.toInt(), 0xFFE2D7C0.toInt(), Shader.TileMode.CLAMP)
+            c.drawRect(pic, paint)
+            paint.shader = null
+            drawPadlock(c, pic.centerX(), pic.centerY() + pic.height() * 0.06f, min(pic.width() * 0.34f, 22f * d))
+        } else if (bmp != null && !bmp.isRecycled) {
             val scale = max(pic.width() / bmp.width, pic.height() / bmp.height)
             val sw = bmp.width * scale
             c.drawBitmap(bmp, null, RectF(pic.left + (pic.width() - sw) / 2f, pic.top, pic.left + (pic.width() + sw) / 2f, pic.top + bmp.height * scale), bmpPaint)
@@ -983,7 +1161,16 @@ class BookView(context: Context) : View(context) {
         c.translate(cover.left + 6f * d, ty)
         layout.draw(c)
         c.restore()
-        val dateY = ty + layout.height + 12f * d
+        var dateY = ty + layout.height + 12f * d
+        if (n.author.isNotEmpty() && dateY < cover.bottom - 4f * d) {
+            smallPaint.typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            smallPaint.textSize = 9.5f * d
+            smallPaint.letterSpacing = 0f
+            smallPaint.color = 0xFF5A4630.toInt()
+            smallPaint.textAlign = Paint.Align.LEFT
+            c.drawText(TextUtils.ellipsize(n.author, smallPaint, textW, TextUtils.TruncateAt.END).toString(), cover.left + 6f * d, dateY, smallPaint)
+            dateY += 12f * d
+        }
         if (dateY < cover.bottom - 4f * d) {
             smallPaint.typeface = Typeface.DEFAULT
             smallPaint.textSize = 9f * d
@@ -995,20 +1182,7 @@ class BookView(context: Context) : View(context) {
         }
 
         // A red ribbon bookmark for favourites, coming out of the top of the pages.
-        if (n.favorite) {
-            val rx = w * 0.62f
-            val rw = 6.5f * d
-            path.reset()
-            path.moveTo(rx, top + depth * 0.6f)
-            path.lineTo(rx, 1f * d)
-            path.lineTo(rx + rw / 2f, 4f * d)
-            path.lineTo(rx + rw, 1f * d)
-            path.lineTo(rx + rw, top + depth * 0.6f)
-            path.close()
-            paint.shader = LinearGradient(rx, 0f, rx + rw, 0f, ShelfArt.RIBBON, ColorUtils.blendARGB(ShelfArt.RIBBON, Color.BLACK, 0.35f), Shader.TileMode.CLAMP)
-            c.drawPath(path, paint)
-            paint.shader = null
-        }
+        if (n.favorite) drawRibbon(c, cover.left + 12f * d, top + depth * 0.6f, cover.top, cover.top + cover.height() * 0.4f)
     }
 
     /** The title, wrapped and shrunk to fit [maxLines] lines. */
@@ -1056,6 +1230,15 @@ class ShelfAdapter(
 
     private val thumbs = ThumbCache()
 
+    /** True while the hidden shelf is shown: its own section names and empty-shelf words. */
+    var hiddenShelf = false
+        @android.annotation.SuppressLint("NotifyDataSetChanged")
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyDataSetChanged()
+        }
+
     private class Holder(v: View) : RecyclerView.ViewHolder(v)
 
     override fun getItemViewType(position: Int) = when (getItem(position)) {
@@ -1080,7 +1263,14 @@ class ShelfAdapter(
         val ctx = holder.itemView.context
         when (val row = getItem(position)) {
             is Shelf.Row.Header -> {
-                val title = ctx.getString(if (row.section == Shelf.Section.NOTEBOOKS) R.string.shelf_notebooks else R.string.shelf_notes)
+                val title = ctx.getString(
+                    when {
+                        hiddenShelf && row.section == Shelf.Section.NOTEBOOKS -> R.string.shelf_hidden_notebooks
+                        hiddenShelf -> R.string.shelf_hidden_notes
+                        row.section == Shelf.Section.NOTEBOOKS -> R.string.shelf_notebooks
+                        else -> R.string.shelf_notes
+                    },
+                )
                 val count = ctx.resources.getQuantityString(
                     if (row.section == Shelf.Section.NOTEBOOKS) R.plurals.shelf_notebook_count else R.plurals.note_count,
                     row.count, row.count,
@@ -1090,7 +1280,7 @@ class ShelfAdapter(
                 ) { anchor -> actions.sortSection(row.section, row.order, anchor) }
             }
             is Shelf.Row.Books -> (holder.itemView as ShelfRowView).bindBooks(row.items, columns(), row.last)
-            is Shelf.Row.Empty -> (holder.itemView as ShelfRowView).bindEmpty(row.section)
+            is Shelf.Row.Empty -> (holder.itemView as ShelfRowView).bindEmpty(row.section, hiddenShelf)
             is Shelf.Row.More -> {
                 val more = holder.itemView as ShelfMoreView
                 more.setExpanded(row.expanded)

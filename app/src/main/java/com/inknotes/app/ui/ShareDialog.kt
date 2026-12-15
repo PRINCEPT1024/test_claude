@@ -11,6 +11,7 @@ import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.export.NoteShare
+import com.inknotes.app.export.PdfExporter
 import com.inknotes.app.model.NoteDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,7 +24,7 @@ object ShareDialog {
      * [load] returns snapshot copies of the notes to share (called off the main thread).
      * [title] names the files; [notebook] words the dialog for a whole notebook.
      */
-    fun show(activity: AppCompatActivity, title: String, notebook: Boolean, load: () -> List<NoteDocument>) {
+    fun show(activity: AppCompatActivity, title: String, notebook: Boolean, book: NoteShare.BookInfo? = null, load: () -> List<NoteDocument>) {
         val formats = NoteShare.Format.entries
         val labels = formats.map {
             activity.getString(
@@ -37,12 +38,29 @@ object ShareDialog {
         }.toTypedArray()
         MaterialAlertDialogBuilder(activity)
             .setTitle(if (notebook) R.string.share_notebook_as else R.string.share_note_as)
-            .setItems(labels) { _, which -> run(activity, title, formats[which], load) }
+            .setItems(labels) { _, which ->
+                val format = formats[which]
+                if (format == NoteShare.Format.PDF && book != null) askBook(activity, notebook) { asBook -> run(activity, title, format, if (asBook) book else null, load) }
+                else run(activity, title, format, null, load)
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun run(activity: AppCompatActivity, title: String, format: NoteShare.Format, load: () -> List<NoteDocument>) {
+    /** "Print like a book" (cover, contents, a title page before each note) or a plain PDF. */
+    private fun askBook(activity: AppCompatActivity, notebook: Boolean, then: (Boolean) -> Unit) {
+        val items = arrayOf(
+            activity.getString(if (notebook) R.string.pdf_book else R.string.pdf_book_note),
+            activity.getString(R.string.pdf_plain),
+        )
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.pdf_style_title)
+            .setItems(items) { _, which -> then(which == 0) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun run(activity: AppCompatActivity, title: String, format: NoteShare.Format, book: NoteShare.BookInfo?, load: () -> List<NoteDocument>) {
         val repo = NoteRepository.get(activity)
         val share = NoteShare(activity, repo)
         val progress = progressDialog(activity)
@@ -55,6 +73,12 @@ object ShareDialog {
                     else share.build(
                         docs, title.ifBlank { untitled }, format, untitled,
                         activity.getString(R.string.share_text_label), activity.getString(R.string.picture),
+                        book,
+                        PdfExporter.Labels(
+                            activity.getString(R.string.book_contents),
+                            activity.getString(R.string.book_section),
+                            activity.getString(R.string.book_by),
+                        ),
                     )
                 }.getOrElse { emptyList() }
             }

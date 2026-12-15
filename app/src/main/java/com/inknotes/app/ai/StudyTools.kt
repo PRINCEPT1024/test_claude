@@ -69,7 +69,8 @@ class StudyTools(private val context: Context, private val repo: NoteRepository)
     /** Answer [question] from all notes; also returns the notes that were sent. */
     suspend fun ask(question: String): Pair<StudyAi.Answer, List<AskRank.Note>> {
         val notes = withContext(repo.dispatcher) {
-            repo.listNotes().map { AskRank.Note(it.id, it.title, it.text, it.updatedAt) }
+            // Hidden and password-protected notes are never sent.
+            repo.openNotes().map { AskRank.Note(it.id, it.title, it.text, it.updatedAt) }
         }
         val picked = AskRank.pick(question, notes, ASK_BUDGET_CHARS)
         if (picked.isEmpty()) return StudyAi.Answer(context.getString(R.string.ai_ask_no_notes), emptyList()) to emptyList<AskRank.Note>()

@@ -35,8 +35,11 @@ class Today(val dueCards: List<Flashcard>, val revisits: List<ReviewQueue.Revisi
             val ids = notes.map { it.id }.toSet()
             if (repo.deck().all.any { it.noteId !in ids }) repo.updateDeck { it.prune(ids) }
             val lib = repo.library()
-            val queue = notes.map { ReviewQueue.Note(it.id, it.title, it.createdAt, lib.placement(it.id).lastOpenedAt) }
-            Today(Srs.dueToday(repo.deck().all, now), ReviewQueue.revisits(queue, now))
+            // Hidden and password-protected notes stay out of the review queue.
+            val open = notes.filter { !lib.isNoteHidden(it.id) && !lib.isNoteProtected(it.id) }
+            val openIds = open.map { it.id }.toSet()
+            val queue = open.map { ReviewQueue.Note(it.id, it.title, it.createdAt, lib.placement(it.id).lastOpenedAt) }
+            Today(Srs.dueToday(repo.deck().all.filter { it.noteId in openIds }, now), ReviewQueue.revisits(queue, now))
         }
     }
 }

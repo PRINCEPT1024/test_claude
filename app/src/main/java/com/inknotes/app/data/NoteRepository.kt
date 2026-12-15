@@ -60,7 +60,16 @@ class NoteRepository private constructor(context: Context) {
     /** Scope for work that must outlive a screen (e.g. saving when the editor closes). */
     val appScope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    fun noteDir(id: String) = File(root, id)
+    /**
+     * Notes that may be read without a password and outside the hidden shelf: what search,
+     * Today, reminders and "Ask my notes" look at.
+     */
+    fun openNotes(): List<NoteSummary> {
+        val lib = library()
+        return listNotes().filter { !lib.isNoteHidden(it.id) && !lib.isNoteProtected(it.id) }
+    }
+
+        fun noteDir(id: String) = File(root, id)
     fun imagesDir(id: String) = File(noteDir(id), "images")
     fun imageFile(noteId: String, fileName: String) = File(imagesDir(noteId), fileName)
 
@@ -83,6 +92,11 @@ class NoteRepository private constructor(context: Context) {
             }.getOrNull()
         }.sortedByDescending { it.updatedAt }
     }
+
+    /** Just the title of [id], from its small meta file (call on [dispatcher]). */
+    fun titleOf(id: String): String? = runCatching {
+        JSONObject(File(noteDir(id), "meta.json").readText()).optString("title", "")
+    }.getOrNull()
 
     fun load(id: String): NoteDocument? {
         val file = File(noteDir(id), "note.json")

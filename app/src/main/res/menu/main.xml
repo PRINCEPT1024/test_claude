@@ -65,6 +65,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_hidden_shelf"
+        android:title="@string/hidden_shelf"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_theme"
         android:title="@string/theme"
         app:showAsAction="never" />

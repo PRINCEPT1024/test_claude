@@ -465,6 +465,15 @@
             android:paddingBottom="4dp">
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_dictate"
+                style="@style/FormatIconToggle"
+                android:layout_marginEnd="4dp"
+                android:checkable="true"
+                android:contentDescription="@string/dictate"
+                android:tooltipText="@string/dictate"
+                app:icon="@drawable/ic_mic" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/text_style"
                 style="@style/FormatDropdown"
                 android:contentDescription="@string/text_style" />

@@ -2,7 +2,12 @@ package com.inknotes.app.model
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.Normalizer
+import java.util.Base64
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
  * A notebook (top level) or a section inside one. Sections can hold further sections, but the
@@ -15,6 +20,14 @@ data class Folder(
     val color: Int,
     val parentId: String? = null,
     val createdAt: Long = 0L,
+    /** Who wrote it, printed on the cover; [authorShort] stands in on the shelf when it is long. */
+    val author: String = "",
+    val authorShort: String = "",
+    val favorite: Boolean = false,
+    /** Kept on the hidden shelf instead of the bookshelf. */
+    val hidden: Boolean = false,
+    /** Its own password, needed to open or delete it. */
+    val lock: Lock? = null,
 )
 
 /** Where a note is filed and how it is marked. Notes with no entry are unfiled, untagged. */
@@ -23,7 +36,74 @@ data class NotePlacement(
     val tags: List<String> = emptyList(),
     val favorite: Boolean = false,
     val lastOpenedAt: Long = 0L,
+    val author: String = "",
+    val authorShort: String = "",
+    val hidden: Boolean = false,
+    val lock: Lock? = null,
 )
+
+/**
+ * A password, kept only as a salted PBKDF2 hash: the password itself is never stored, and
+ * can't be read back from this.
+ */
+data class Lock(val salt: String, val hash: String, val iterations: Int = ITERATIONS) {
+
+    fun matches(password: String): Boolean {
+        val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return false
+        val got = derive(password, salt, iterations)
+        return MessageDigest.isEqual(expected, got)
+    }
+
+    fun toJson(): JSONObject = JSONObject().put("s", salt).put("h", hash).put("i", iterations)
+
+    companion object {
+        const val ITERATIONS = 60_000
+        /** Shortest password accepted. */
+        const val MIN_LENGTH = 4
+
+        fun create(password: String, iterations: Int = ITERATIONS): Lock {
+            val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val salt = Base64.getEncoder().encodeToString(bytes)
+            return Lock(salt, Base64.getEncoder().encodeToString(derive(password, salt, iterations)), iterations)
+        }
+
+        fun fromJson(o: JSONObject?): Lock? {
+            o ?: return null
+            val salt = o.optString("s").takeIf { it.isNotEmpty() } ?: return null
+            val hash = o.optString("h").takeIf { it.isNotEmpty() } ?: return null
+            return Lock(salt, hash, o.optInt("i", ITERATIONS))
+        }
+
+        private fun derive(password: String, salt: String, iterations: Int): ByteArray {
+            val spec = PBEKeySpec(password.toCharArray(), Base64.getDecoder().decode(salt), iterations, 256)
+            return try {
+                SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            } finally {
+                spec.clearPassword()
+            }
+        }
+    }
+}
+
+/** Author names on covers and spines. */
+object Authors {
+    /** Longest name that fits on a book on the shelf; longer ones need a short name. */
+    const val SHELF_MAX = 16
+
+    fun needsShort(author: String): Boolean = author.trim().length > SHELF_MAX
+
+    /** What the shelf shows: the name, or its short form when the name is too long. */
+    fun shelfName(author: String, short: String): String {
+        val a = author.trim()
+        if (!needsShort(a)) return a
+        val s = short.trim()
+        if (s.isNotEmpty()) return s.take(SHELF_MAX)
+        // No short name (older books): initials and surname, "J. R. R. Tolkien" style.
+        val words = a.split(Regex("\\s+"))
+        val initials = words.dropLast(1).joinToString(" ") { it.take(1) + "." }
+        return "$initials ${words.last()}".trim().take(SHELF_MAX)
+    }
+}
 
 /**
  * The library: notebooks / sections and, for each note, its folder, tags, favourite mark and
@@ -33,6 +113,8 @@ data class NotePlacement(
 class Library(
     val folders: MutableList<Folder> = mutableListOf(),
     val notes: MutableMap<String, NotePlacement> = mutableMapOf(),
+    /** Password of the hidden shelf (null until it is first set up). */
+    var hiddenShelfLock: Lock? = null,
 ) {
     fun folder(id: String?): Folder? = if (id == null) null else folders.firstOrNull { it.id == id }
 
@@ -80,11 +162,22 @@ class Library(
      * Remove a notebook or section. What was inside (notes and sections) moves up to its
      * parent, so deleting a folder never deletes notes.
      */
+    /**
+     * Remove a notebook or section; what was in it moves up a level. Whatever moves keeps the
+     * protection it had: the deleted folder's password (unless it has its own) and, for a
+     * hidden notebook, its place on the hidden shelf.
+     */
     fun deleteFolder(id: String) {
         val f = folder(id) ?: return
+        val hide = f.hidden && f.parentId == null
         folders.removeAll { it.id == id }
-        for (i in folders.indices) if (folders[i].parentId == id) folders[i] = folders[i].copy(parentId = f.parentId)
-        for ((k, p) in notes.toList()) if (p.folderId == id) notes[k] = p.copy(folderId = f.parentId)
+        for (i in folders.indices) if (folders[i].parentId == id) {
+            val c = folders[i]
+            folders[i] = c.copy(parentId = f.parentId, hidden = c.hidden || hide, lock = c.lock ?: f.lock)
+        }
+        for ((k, p) in notes.toList()) if (p.folderId == id) {
+            notes[k] = p.copy(folderId = f.parentId, hidden = p.hidden || hide, lock = p.lock ?: f.lock)
+        }
     }
 
     fun update(noteId: String, change: (NotePlacement) -> NotePlacement) {
@@ -100,6 +193,28 @@ class Library(
     fun toggleFavorite(noteId: String) = update(noteId) { it.copy(favorite = !it.favorite) }
 
     fun markOpened(noteId: String, at: Long) = update(noteId) { it.copy(lastOpenedAt = at) }
+
+    fun toggleFolderFavorite(id: String) = updateFolder(id) { it.copy(favorite = !it.favorite) }
+
+    /** Is [id] (or a notebook it is a section of) on the hidden shelf? */
+    fun isFolderHidden(id: String?): Boolean = path(id).any { it.hidden }
+
+    /** Is the note on the hidden shelf, itself or through its notebook? */
+    fun isNoteHidden(noteId: String): Boolean {
+        val p = placement(noteId)
+        return p.hidden || isFolderHidden(p.folderId)
+    }
+
+    /** Passwords guarding [id]: its own and those of the notebook it is a section of, outermost first. */
+    fun folderLocks(id: String?): List<Pair<String, Lock>> = path(id).mapNotNull { f -> f.lock?.let { f.id to it } }
+
+    /** Passwords guarding a note: its notebook's (and section's), then its own. */
+    fun noteLocks(noteId: String): List<Pair<String, Lock>> {
+        val p = placement(noteId)
+        return folderLocks(p.folderId) + listOfNotNull(p.lock?.let { noteId to it })
+    }
+
+    fun isNoteProtected(noteId: String): Boolean = noteLocks(noteId).isNotEmpty()
 
     /** Every tag in use, alphabetical. */
     fun allTags(): List<String> = notes.values.flatMap { it.tags }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
@@ -124,6 +239,7 @@ class Library(
      * note both know, the more recently opened entry wins.
      */
     fun mergeFrom(other: Library) {
+        if (hiddenShelfLock == null) hiddenShelfLock = other.hiddenShelfLock
         for (f in other.folders) if (folder(f.id) == null) folders += f
         for ((id, p) in other.notes) {
             val mine = notes[id]
@@ -136,6 +252,11 @@ class Library(
         for (f in folders) {
             val o = JSONObject().put("id", f.id).put("name", f.name).put("color", f.color).put("createdAt", f.createdAt)
             if (f.parentId != null) o.put("parent", f.parentId)
+            if (f.author.isNotEmpty()) o.put("author", f.author)
+            if (f.authorShort.isNotEmpty()) o.put("authorShort", f.authorShort)
+            if (f.favorite) o.put("fav", true)
+            if (f.hidden) o.put("hidden", true)
+            f.lock?.let { o.put("lock", it.toJson()) }
             fs.put(o)
         }
         val ns = JSONObject()
@@ -145,9 +266,15 @@ class Library(
             if (p.tags.isNotEmpty()) o.put("tags", JSONArray(p.tags))
             if (p.favorite) o.put("fav", true)
             if (p.lastOpenedAt > 0) o.put("opened", p.lastOpenedAt)
+            if (p.author.isNotEmpty()) o.put("author", p.author)
+            if (p.authorShort.isNotEmpty()) o.put("authorShort", p.authorShort)
+            if (p.hidden) o.put("hidden", true)
+            p.lock?.let { o.put("lock", it.toJson()) }
             ns.put(id, o)
         }
-        return JSONObject().put("version", 1).put("folders", fs).put("notes", ns).toString()
+        val root = JSONObject().put("version", 1).put("folders", fs).put("notes", ns)
+        hiddenShelfLock?.let { root.put("hiddenShelf", it.toJson()) }
+        return root.toString()
     }
 
     companion object {
@@ -164,6 +291,11 @@ class Library(
                         color = o.optInt("color", COVER_COLORS[0]),
                         parentId = o.optString("parent", "").takeIf { it.isNotEmpty() },
                         createdAt = o.optLong("createdAt", 0L),
+                        author = o.optString("author", ""),
+                        authorShort = o.optString("authorShort", ""),
+                        favorite = o.optBoolean("fav", false),
+                        hidden = o.optBoolean("hidden", false),
+                        lock = Lock.fromJson(o.optJSONObject("lock")),
                     )
                 }
             }
@@ -182,9 +314,14 @@ class Library(
                         tags = normalizeTags(tags),
                         favorite = o.optBoolean("fav", false),
                         lastOpenedAt = o.optLong("opened", 0L),
+                        author = o.optString("author", ""),
+                        authorShort = o.optString("authorShort", ""),
+                        hidden = o.optBoolean("hidden", false),
+                        lock = Lock.fromJson(o.optJSONObject("lock")),
                     )
                 }
             }
+            lib.hiddenShelfLock = Lock.fromJson(root.optJSONObject("hiddenShelf"))
             return lib
         }
 
