@@ -31,6 +31,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
@@ -52,6 +53,7 @@ import com.inknotes.app.model.Library
 import com.inknotes.app.model.NotePlacement
 import com.inknotes.app.model.NoteSearch
 import com.inknotes.app.model.NoteSummary
+import com.inknotes.app.model.Shelf
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,7 +68,7 @@ import kotlin.math.max
  */
 class MainActivity : AppCompatActivity() {
 
-    private enum class Mode { NOTEBOOKS, ALL, RECENT, FAVORITES, TAG }
+    private enum class Mode { HOME, NOTEBOOKS, ALL, RECENT, FAVORITES, TAG }
 
     private lateinit var repo: NoteRepository
     private lateinit var adapter: LibraryAdapter
@@ -74,8 +76,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolbar: MaterialToolbar
     private lateinit var chips: ChipGroup
     private lateinit var fab: ExtendedFloatingActionButton
+    private lateinit var list: RecyclerView
+    private lateinit var shelf: RecyclerView
+    private lateinit var shelfAdapter: ShelfAdapter
+    private var shelfColumns = 3
+    /** Shelf sections showing every shelf (long ones fold down to their first shelves). */
+    private val openSections = HashSet<Shelf.Section>()
+    /** The open notebook was taken from the bookshelf, so going back returns there. */
+    private var fromHome = false
+    /** The bar's own background and colour, put back when leaving a notebook. */
+    private var toolbarBackground: android.graphics.drawable.Drawable? = null
+    private var toolbarColor = 0
 
-    private var mode = Mode.NOTEBOOKS
+    private var mode = Mode.HOME
     /** Open notebook / section in [Mode.NOTEBOOKS] (null: the shelf of notebooks). */
     private var folderId: String? = null
     private var tag: String? = null
@@ -148,12 +161,19 @@ class MainActivity : AppCompatActivity() {
         fab = findViewById(R.id.fab_new)
 
         savedInstanceState?.let {
-            mode = runCatching { Mode.valueOf(it.getString(STATE_MODE, "")) }.getOrDefault(Mode.NOTEBOOKS)
+            mode = runCatching { Mode.valueOf(it.getString(STATE_MODE, "")) }.getOrDefault(Mode.HOME)
             folderId = it.getString(STATE_FOLDER)
             tag = it.getString(STATE_TAG)
+            fromHome = it.getBoolean(STATE_FROM_HOME, false)
+            it.getStringArrayList(STATE_OPEN_SECTIONS)?.forEach { s ->
+                runCatching { Shelf.Section.valueOf(s) }.getOrNull()?.let(openSections::add)
+            }
         }
 
-        val list = findViewById<RecyclerView>(R.id.list)
+        toolbarBackground = toolbar.background
+        toolbarColor = com.google.android.material.color.MaterialColors.getColor(toolbar, com.google.android.material.R.attr.colorSurface)
+        setUpShelf()
+        list = findViewById(R.id.list)
         val minCellPx = resources.getDimensionPixelSize(R.dimen.note_card_min_width)
         val span = max(2, resources.displayMetrics.widthPixels / minCellPx)
         val grid = GridLayoutManager(this, span)
@@ -172,6 +192,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_FROM_HOME, fromHome)
+        outState.putStringArrayList(STATE_OPEN_SECTIONS, ArrayList(openSections.map { it.name }))
         outState.putString(STATE_MODE, mode.name)
         outState.putString(STATE_FOLDER, folderId)
         outState.putString(STATE_TAG, tag)
@@ -230,6 +252,14 @@ class MainActivity : AppCompatActivity() {
         fun folderRow(f: Folder) = Row.FolderRow(f, library.countIn(f.id, ids), library.children(f.id).size)
 
         val q = NoteSearch.parse(query)
+        val home = mode == Mode.HOME && q.isEmpty
+        shelf.isVisible = home
+        list.isVisible = !home
+        if (home) {
+            emptyView.isVisible = false
+            renderShelf()
+            return
+        }
         if (!q.isEmpty) {
             val folders = if (q.words.isEmpty()) emptyList() else
                 library.folders.filter { f -> q.words.all { it in NoteSearch.fold(f.name) } }
@@ -248,6 +278,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         when (mode) {
+            Mode.HOME -> Unit // drawn by renderShelf
             Mode.NOTEBOOKS -> {
                 val folders = library.children(folderId)
                 val here = library.notesIn(folderId, ids).toSet()
@@ -297,17 +328,88 @@ class MainActivity : AppCompatActivity() {
         val inFolder = mode == Mode.NOTEBOOKS && folderId != null && query.isBlank()
         val path = library.path(folderId)
         if (inFolder) {
-            toolbar.title = path.lastOrNull()?.name
-            toolbar.subtitle = path.dropLast(1).joinToString(" › ") { it.name }.ifEmpty { getString(R.string.header_notebooks) }
+            val here = path.last()
+            toolbar.title = here.name
+            // Say plainly where we are: a notebook, or a section of one.
+            toolbar.subtitle = if (path.size > 1) getString(R.string.in_section, path.dropLast(1).joinToString(" › ") { it.name })
+            else getString(R.string.in_notebook)
             toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
             toolbar.setNavigationContentDescription(R.string.back)
+            // The bar takes on the notebook's cover colour, so it never looks like the home screen.
+            val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            toolbar.setBackgroundColor(ColorUtils.blendARGB(path.first().color, toolbarColor, if (night) 0.55f else 0.62f))
         } else {
             toolbar.title = getString(R.string.app_name)
-            toolbar.subtitle = null
+            toolbar.subtitle = if (mode == Mode.HOME && query.isBlank()) getString(R.string.home_subtitle) else null
             toolbar.navigationIcon = null
+            toolbar.background = toolbarBackground
         }
-        upCallback.isEnabled = inFolder
+        upCallback.isEnabled = inFolder || mode != Mode.HOME
         invalidateOptionsMenu()
+    }
+
+    // ------------------------------------------------------------------ home bookshelf
+
+    private val shelfActions = object : ShelfActions {
+        override fun openNotebook(f: Folder) = openFolder(f, fromShelf = true)
+        override fun notebookMenu(f: Folder, anchor: View) = showFolderMenu(f, anchor)
+        override fun openNote(n: NoteSummary) = startActivity(EditorActivity.intent(this@MainActivity, n.id))
+        override fun noteMenu(n: NoteSummary, anchor: View) = showNoteMenu(n, anchor)
+        override fun newNotebook() = showFolderDialog(null, null)
+        override fun newNote() = this@MainActivity.newNote()
+        override fun toggleSection(section: Shelf.Section) {
+            if (!openSections.add(section)) openSections.remove(section)
+            renderShelf()
+        }
+    }
+
+    private fun setUpShelf() {
+        shelf = findViewById(R.id.shelf)
+        shelf.layoutManager = LinearLayoutManager(this)
+        shelfAdapter = ShelfAdapter(shelfActions) { shelfColumns }
+        shelf.adapter = shelfAdapter
+        shelf.itemAnimator = null
+        shelfColumns = Shelf.columns(resources.displayMetrics.widthPixels, resources.displayMetrics.density)
+        // Fit the shelves to the real width once it is known (split screen, tablets, rotation).
+        shelf.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val cols = Shelf.columns(v.width, resources.displayMetrics.density)
+            if (v.width > 0 && cols != shelfColumns) {
+                shelfColumns = cols
+                v.post { renderShelf(force = true) }
+            }
+        }
+    }
+
+    /** Notebooks and loose notes, A–Z, on their shelves. */
+    private fun renderShelf(force: Boolean = false) {
+        val ids = notes.map { it.id }
+        val notebooks = Shelf.sortedByName(library.children(null)) { it.name }.map { f ->
+            ShelfNotebook(f, library.countIn(f.id, ids), library.children(f.id).size)
+        }
+        val untitled = getString(R.string.untitled)
+        val loose = notes.filter { n ->
+            val fid = library.placement(n.id).folderId
+            fid == null || library.folder(fid) == null
+        }
+        val looseBooks = Shelf.sortedByName(loose) { it.title.ifBlank { untitled } }.map { n ->
+            ShelfNote(n, library.placement(n.id).favorite)
+        }
+        val rows = Shelf.rows(notebooks, looseBooks, shelfColumns, openSections)
+        if (force) shelfAdapter.submitList(null)
+        shelfAdapter.submitList(rows)
+    }
+
+    private fun goHome() {
+        mode = Mode.HOME
+        folderId = null
+        fromHome = false
+        if (query.isNotBlank()) {
+            query = ""
+            searchItem?.collapseActionView()
+        }
+        render()
+        shelf.scrollToPosition(0)
     }
 
     private fun renderChips() {
@@ -316,6 +418,7 @@ class MainActivity : AppCompatActivity() {
             shownTags = tags
             chips.setOnCheckedStateChangeListener(null)
             chips.removeAllViews()
+            addChip(R.id.chip_home, getString(R.string.view_home))
             addChip(R.id.chip_notebooks, getString(R.string.view_notebooks))
             addChip(R.id.chip_all, getString(R.string.view_all))
             addChip(R.id.chip_recent, getString(R.string.view_recent))
@@ -323,6 +426,7 @@ class MainActivity : AppCompatActivity() {
             tags.forEachIndexed { i, t -> addChip(TAG_CHIP_BASE + i, "#$t") }
         }
         val checked = when (mode) {
+            Mode.HOME -> R.id.chip_home
             Mode.NOTEBOOKS -> R.id.chip_notebooks
             Mode.ALL -> R.id.chip_all
             Mode.RECENT -> R.id.chip_recent
@@ -334,7 +438,8 @@ class MainActivity : AppCompatActivity() {
         chips.setOnCheckedStateChangeListener { _, ids ->
             val id = ids.firstOrNull() ?: return@setOnCheckedStateChangeListener
             when (id) {
-                R.id.chip_notebooks -> { mode = Mode.NOTEBOOKS }
+                R.id.chip_home -> { goHome(); return@setOnCheckedStateChangeListener }
+                R.id.chip_notebooks -> { mode = Mode.NOTEBOOKS; fromHome = false }
                 R.id.chip_all -> mode = Mode.ALL
                 R.id.chip_recent -> mode = Mode.RECENT
                 R.id.chip_favorites -> mode = Mode.FAVORITES
@@ -354,14 +459,24 @@ class MainActivity : AppCompatActivity() {
         chips.addView(chip)
     }
 
+    /** Back: out of a section, out of a notebook (to the shelf if it came from there), then home. */
     private fun goUp() {
         if (mode == Mode.NOTEBOOKS && folderId != null) {
-            folderId = library.folder(folderId)?.parentId
+            val parent = library.folder(folderId)?.parentId
+            if (parent == null && fromHome) {
+                goHome()
+                return
+            }
+            folderId = parent
             render()
+        } else if (mode != Mode.HOME) {
+            goHome()
         }
     }
 
-    private fun openFolder(f: Folder) {
+    private fun openFolder(f: Folder, fromShelf: Boolean = false) {
+        if (fromShelf) fromHome = true
+        else if (mode != Mode.NOTEBOOKS) fromHome = false
         mode = Mode.NOTEBOOKS
         folderId = f.id
         if (query.isNotBlank()) {
@@ -811,11 +926,13 @@ class MainActivity : AppCompatActivity() {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         val inFolder = mode == Mode.NOTEBOOKS && folderId != null
         menu.findItem(R.id.action_new_folder)?.setTitle(if (inFolder) R.string.new_section else R.string.new_notebook)
+        menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME
         return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            R.id.action_home -> goHome()
             R.id.action_theme -> ThemeSettings.showDialog(this)
             R.id.action_new_folder -> {
                 val parent = if (mode == Mode.NOTEBOOKS) folderId else null
@@ -927,6 +1044,8 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_MODE = "mode"
         private const val STATE_FOLDER = "folder"
         private const val STATE_TAG = "tag"
+        private const val STATE_FROM_HOME = "from_home"
+        private const val STATE_OPEN_SECTIONS = "open_sections"
         private const val RECENT_LIMIT = 50
         /** Ids for tag chips (well above generated view ids in this screen). */
         private const val TAG_CHIP_BASE = 0x7E000000

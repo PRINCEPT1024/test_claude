@@ -1,0 +1,991 @@
+package com.inknotes.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.LruCache
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.graphics.ColorUtils
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.inknotes.app.R
+import com.inknotes.app.model.Folder
+import com.inknotes.app.model.NoteSummary
+import com.inknotes.app.model.Shelf
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+/** A notebook standing on the shelf: its folder, the notes inside it and its sections. */
+data class ShelfNotebook(val folder: Folder, val notes: Int, val sections: Int)
+
+/** A loose note standing on the shelf. */
+data class ShelfNote(val note: NoteSummary, val favorite: Boolean)
+
+/** What the bookshelf asks the screen to do. */
+interface ShelfActions {
+    fun openNotebook(f: Folder)
+    fun notebookMenu(f: Folder, anchor: View)
+    fun openNote(n: NoteSummary)
+    fun noteMenu(n: NoteSummary, anchor: View)
+    fun newNotebook()
+    fun newNote()
+    fun toggleSection(section: Shelf.Section)
+}
+
+// ====================================================================== materials
+
+/** Wood, leather and brass, painted once and shared by every shelf. */
+internal object ShelfArt {
+
+    // Back wall (walnut), shelves (honey oak), posts and plinth (darker oak).
+    const val WALL = 0xFF4A2E1B.toInt()
+    const val PLANK = 0xFFB9814B.toInt()
+    const val POST = 0xFF7B4D2A.toInt()
+    const val BRASS_LIGHT = 0xFFE9CD7E.toInt()
+    const val BRASS = 0xFFC69C3F.toInt()
+    const val BRASS_DARK = 0xFF7E5E1C.toInt()
+    const val GILT = 0xFFD9B44A.toInt()
+    const val LABEL = 0xFFF3EAD3.toInt()
+    const val INK = 0xFF2E2317.toInt()
+    const val PAPER = 0xFFFBF8F1.toInt()
+    const val PAPER_EDGE = 0xFFE7DECB.toInt()
+    const val PAGES = 0xFFEFE5CF.toInt()
+    const val RIBBON = 0xFFB3261E.toInt()
+    const val ENGRAVE = 0xFF3B2A0E.toInt()
+
+    private var density = 0f
+    private var wallShader: Shader? = null
+    private var plankShader: Shader? = null
+    private var postShader: Shader? = null
+    private var leatherShader: Shader? = null
+
+    /** Paint the textures once per screen density. */
+    private fun ensure(d: Float) {
+        if (d == density && wallShader != null) return
+        density = d
+        // Wood is tiled with MIRROR, so the grain runs on without visible seams.
+        val mirror = Shader.TileMode.MIRROR
+        wallShader = BitmapShader(grain(WALL, 420, 260, seed = 11, lines = 70, d = d, vertical = true), mirror, mirror)
+        plankShader = BitmapShader(grain(PLANK, 640, 120, seed = 23, lines = 34, d = d, vertical = false, knots = 2), mirror, mirror)
+        postShader = BitmapShader(grain(POST, 300, 90, seed = 37, lines = 24, d = d, vertical = true), mirror, mirror)
+        leatherShader = BitmapShader(leatherGrain(96, seed = 5), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    }
+
+    fun wall(d: Float): Shader { ensure(d); return wallShader!! }
+    fun plank(d: Float): Shader { ensure(d); return plankShader!! }
+    fun post(d: Float): Shader { ensure(d); return postShader!! }
+    fun leather(d: Float): Shader { ensure(d); return leatherShader!! }
+
+    /** Wood grain: wavy streaks of lighter and darker tone, with the odd knot. */
+    private fun grain(base: Int, w: Int, h: Int, seed: Int, lines: Int, d: Float, vertical: Boolean, knots: Int = 0): Bitmap {
+        val rnd = Random(seed)
+        val bw = (w * d / 2f).toInt().coerceIn(64, 1400)
+        val bh = (h * d / 2f).toInt().coerceIn(32, 700)
+        // Paint along x, then turn it if the grain should run up and down.
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(base)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val path = Path()
+        repeat(lines) {
+            val y0 = rnd.nextFloat() * bh
+            val amp = (0.5f + rnd.nextFloat() * 2.2f) * d
+            val f1 = (0.004f + rnd.nextFloat() * 0.01f) / d * 2f
+            val ph = rnd.nextFloat() * 6.28f
+            val dark = rnd.nextFloat() < 0.65f
+            val tone = if (dark) ColorUtils.blendARGB(base, Color.BLACK, 0.25f + rnd.nextFloat() * 0.25f)
+            else ColorUtils.blendARGB(base, Color.WHITE, 0.10f + rnd.nextFloat() * 0.12f)
+            p.color = ColorUtils.setAlphaComponent(tone, 40 + rnd.nextInt(80))
+            p.strokeWidth = (0.4f + rnd.nextFloat() * 1.4f) * d
+            path.reset()
+            var x = 0f
+            path.moveTo(0f, y0)
+            while (x <= bw) {
+                val y = y0 + amp * sin(x * f1 + ph) + amp * 0.4f * sin(x * f1 * 2.7f + ph * 1.3f)
+                path.lineTo(x, y)
+                x += 6f
+            }
+            c.drawPath(path, p)
+        }
+        repeat(knots) {
+            val cx = bw * (0.2f + rnd.nextFloat() * 0.6f)
+            val cy = bh * (0.3f + rnd.nextFloat() * 0.4f)
+            val rx = (6f + rnd.nextFloat() * 6f) * d
+            for (k in 0 until 5) {
+                p.color = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(base, Color.BLACK, 0.45f), 90 - k * 14)
+                p.strokeWidth = 0.9f * d
+                val s = 1f + k * 0.55f
+                c.drawOval(cx - rx * s * 1.8f, cy - rx * s * 0.45f, cx + rx * s * 1.8f, cy + rx * s * 0.45f, p)
+            }
+            p.style = Paint.Style.FILL
+            p.color = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(base, Color.BLACK, 0.55f), 150)
+            c.drawOval(cx - rx * 0.9f, cy - rx * 0.3f, cx + rx * 0.9f, cy + rx * 0.3f, p)
+            p.style = Paint.Style.STROKE
+        }
+        if (!vertical) return bmp
+        val m = Matrix().apply { postRotate(90f) }
+        return Bitmap.createBitmap(bmp, 0, 0, bw, bh, m, true).also { bmp.recycle() }
+    }
+
+    /** Grain for leather covers: fine light and dark speckles, laid over the cover colour. */
+    private fun leatherGrain(size: Int, seed: Int): Bitmap {
+        val rnd = Random(seed)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val px = IntArray(size * size)
+        for (i in px.indices) {
+            val v = rnd.nextInt(100)
+            px[i] = when {
+                v < 18 -> Color.argb(18 + rnd.nextInt(22), 0, 0, 0)
+                v < 26 -> Color.argb(10 + rnd.nextInt(16), 255, 255, 255)
+                else -> Color.TRANSPARENT
+            }
+        }
+        bmp.setPixels(px, 0, size, 0, 0, size, size)
+        return bmp
+    }
+}
+
+// ====================================================================== cabinet rows
+
+/**
+ * Every row of the bookcase shares the back wall and the two side posts, and rows sit edge to
+ * edge, so together they read as one cabinet.
+ */
+abstract class CabinetRow(context: Context) : FrameLayout(context) {
+    protected val d = resources.displayMetrics.density
+    protected val postW = Shelf.POST_DP * d
+    private val wallPaint = Paint()
+    private val postPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shade = Paint()
+    private val rect = RectF()
+
+    init {
+        setWillNotDraw(false)
+    }
+
+    protected fun drawWall(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        wallPaint.shader = ShelfArt.wall(d)
+        c.drawRect(0f, 0f, w, h, wallPaint)
+        // Board seams in the back wall, about every 110dp.
+        val seam = 110f * d
+        shade.shader = null
+        var x = postW + seam * 0.62f
+        while (x < w - postW) {
+            shade.color = 0x55000000
+            c.drawRect(x, 0f, x + 1.2f * d, h, shade)
+            shade.color = 0x18FFFFFF
+            c.drawRect(x + 1.2f * d, 0f, x + 2f * d, h, shade)
+            x += seam
+        }
+        // Dim the wall a little overall; the inside of a cabinet is darker than its front.
+        shade.color = 0x22000000
+        c.drawRect(0f, 0f, w, h, shade)
+    }
+
+    /** Darkness along the top of a row: the shadow of the shelf above. */
+    protected fun drawTopShadow(c: Canvas, depth: Float) {
+        shade.shader = LinearGradient(0f, 0f, 0f, depth, 0x99000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, width.toFloat(), depth, shade)
+        shade.shader = null
+    }
+
+    protected fun drawPosts(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        for (left in listOf(0f, w - postW)) {
+            rect.set(left, 0f, left + postW, h)
+            postPaint.shader = ShelfArt.post(d)
+            c.drawRect(rect, postPaint)
+            // Rounded edges catch the light in the middle.
+            postPaint.shader = LinearGradient(
+                left, 0f, left + postW, 0f,
+                intArrayOf(0x66000000, 0x10FFFFFF, 0x30FFFFFF, 0x66000000),
+                floatArrayOf(0f, 0.35f, 0.55f, 1f), Shader.TileMode.CLAMP,
+            )
+            c.drawRect(rect, postPaint)
+            postPaint.shader = null
+        }
+        // Shadow the posts cast onto the back wall.
+        val s = 14f * d
+        shade.shader = LinearGradient(postW, 0f, postW + s, 0f, 0x77000000, 0, Shader.TileMode.CLAMP)
+        c.drawRect(postW, 0f, postW + s, h, shade)
+        shade.shader = LinearGradient(w - postW, 0f, w - postW - s, 0f, 0x77000000, 0, Shader.TileMode.CLAMP)
+        c.drawRect(w - postW - s, 0f, w - postW, h, shade)
+        shade.shader = null
+    }
+}
+
+/** One shelf: the plank, the books standing on it, and a brass bookend after the last one. */
+@SuppressLint("ViewConstructor")
+class ShelfRowView(context: Context, private val actions: ShelfActions, private val thumbs: ThumbCache) : CabinetRow(context) {
+
+    private var columns = 3
+    private var items: List<Any> = emptyList()
+    private var last = false
+    private var emptySection: Shelf.Section? = null
+
+    private val gap = Shelf.GAP_DP * d
+    private val side = Shelf.SIDE_DP * d
+    private val topGap = 22f * d
+    private val surface = 8f * d
+    private val front = 15f * d
+    private val emptyHeight = 120f * d
+
+    private val plankPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        textSize = 15f * d
+        color = 0xCCEFE2C8.toInt()
+        textAlign = Paint.Align.CENTER
+    }
+    private val hintPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 12f * d
+        color = 0x99EFE2C8.toInt()
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun bindBooks(items: List<Any>, columns: Int, last: Boolean) {
+        this.items = items
+        this.columns = columns
+        this.last = last
+        emptySection = null
+        isClickable = false
+        setOnClickListener(null)
+        contentDescription = null
+        // Reuse book views where we can.
+        while (childCount > items.size) removeViewAt(childCount - 1)
+        while (childCount < items.size) addView(BookView(context))
+        items.forEachIndexed { i, item ->
+            val book = getChildAt(i) as BookView
+            when (item) {
+                is ShelfNotebook -> {
+                    book.showNotebook(item)
+                    book.setOnClickListener { actions.openNotebook(item.folder) }
+                    book.setOnLongClickListener { actions.notebookMenu(item.folder, it); true }
+                }
+                is ShelfNote -> {
+                    book.showNote(item, thumbs.get(item.note))
+                    book.setOnClickListener { actions.openNote(item.note) }
+                    book.setOnLongClickListener { actions.noteMenu(item.note, it); true }
+                }
+            }
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    fun bindEmpty(section: Shelf.Section) {
+        items = emptyList()
+        removeAllViews()
+        emptySection = section
+        isClickable = true
+        val text = context.getString(
+            if (section == Shelf.Section.NOTEBOOKS) R.string.shelf_no_notebooks else R.string.shelf_no_notes,
+        )
+        contentDescription = text
+        setOnClickListener { if (section == Shelf.Section.NOTEBOOKS) actions.newNotebook() else actions.newNote() }
+        requestLayout()
+        invalidate()
+    }
+
+    private fun bookWidth(w: Int): Float {
+        val inner = w - 2 * (postW + side)
+        return ((inner - (columns - 1) * gap) / columns).coerceAtLeast(40f * d)
+    }
+
+    private fun bookMaxHeight(w: Int) = bookWidth(w) * 1.45f
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = if (emptySection != null) emptyHeight + surface + front
+        else topGap + bookMaxHeight(w) + surface * 0.35f + front
+        setMeasuredDimension(w, h.toInt())
+        val bw = bookWidth(w)
+        for (i in 0 until childCount) {
+            val book = getChildAt(i) as BookView
+            val bh = bookMaxHeight(w) * book.heightFactor
+            book.measure(
+                MeasureSpec.makeMeasureSpec(bw.toInt(), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(bh.toInt(), MeasureSpec.EXACTLY),
+            )
+        }
+    }
+
+    /** Where books stand: a little way back from the front edge of the shelf. */
+    private fun standLine(): Float = height - front - surface * 0.35f
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val bw = bookWidth(width)
+        var x = postW + side
+        val bottom = standLine()
+        for (i in 0 until childCount) {
+            val book = getChildAt(i)
+            val left = x.toInt()
+            book.layout(left, (bottom - book.measuredHeight).toInt(), left + book.measuredWidth, bottom.toInt())
+            x += bw + gap
+        }
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        drawWall(c)
+        drawTopShadow(c, 26f * d)
+        val surfTop = h - front - surface
+
+        // Soft shadows the books cast on the wall behind them (up and to the right of the light).
+        for (i in 0 until childCount) {
+            val b = getChildAt(i)
+            for (k in 0 until 4) {
+                val grow = k * 2.2f * d
+                paint.color = Color.argb(26, 0, 0, 0)
+                c.drawRect(b.left + 5f * d - grow * 0.3f, b.top + 6f * d - grow * 0.4f, b.right + 3f * d + grow, surfTop + surface * 0.4f, paint)
+            }
+        }
+
+        // The top of the plank, lit from above and darker towards the wall.
+        plankPaint.shader = ShelfArt.plank(d)
+        c.drawRect(postW, surfTop, w - postW, surfTop + surface, plankPaint)
+        plankPaint.shader = LinearGradient(0f, surfTop, 0f, surfTop + surface, 0x88000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+        c.drawRect(postW, surfTop, w - postW, surfTop + surface, plankPaint)
+
+        // Contact shadows where each book meets the shelf.
+        for (i in 0 until childCount) {
+            val b = getChildAt(i)
+            val cx = (b.left + b.right) / 2f + 2f * d
+            val cy = standLine()
+            val rx = (b.right - b.left) * 0.62f
+            plankPaint.shader = RadialGradient(cx, cy, rx, 0x77000000, 0x00000000, Shader.TileMode.CLAMP)
+            c.save()
+            c.scale(1f, 0.16f, cx, cy)
+            c.drawCircle(cx, cy, rx, plankPaint)
+            c.restore()
+        }
+
+        // The front edge of the plank.
+        val frontTop = surfTop + surface
+        plankPaint.shader = ShelfArt.plank(d)
+        c.drawRect(postW, frontTop, w - postW, h, plankPaint)
+        plankPaint.shader = LinearGradient(
+            0f, frontTop, 0f, h,
+            intArrayOf(0x55FFFFFF, 0x10FFFFFF, 0x00000000, 0x66000000),
+            floatArrayOf(0f, 0.12f, 0.55f, 1f), Shader.TileMode.CLAMP,
+        )
+        c.drawRect(postW, frontTop, w - postW, h, plankPaint)
+        plankPaint.shader = null
+        paint.color = 0x66FFFFFF
+        c.drawRect(postW, frontTop, w - postW, frontTop + 1.2f * d, paint)
+        paint.color = 0xAA000000.toInt()
+        c.drawRect(postW, h - 1.2f * d, w - postW, h, paint)
+
+        // A bookend after the last book of a section, when there's room for it.
+        if (last && childCount in 1 until columns) {
+            val lastBook = getChildAt(childCount - 1)
+            drawBookend(c, lastBook.right + 3f * d, standLine(), bookMaxHeight(width) * 0.5f)
+        }
+
+        emptySection?.let { s ->
+            val label = context.getString(if (s == Shelf.Section.NOTEBOOKS) R.string.shelf_empty_notebooks else R.string.shelf_empty_notes)
+            val hint = context.getString(if (s == Shelf.Section.NOTEBOOKS) R.string.shelf_empty_notebooks_hint else R.string.shelf_empty_notes_hint)
+            val mid = surfTop / 2f
+            c.drawText(label, w / 2f, mid, textPaint)
+            c.drawText(hint, w / 2f, mid + 20f * d, hintPaint)
+        }
+        drawPosts(c)
+    }
+
+    /** A brass L-shaped bookend: a base plate on the shelf and an upright with a rounded top. */
+    private fun drawBookend(c: Canvas, x: Float, base: Float, height: Float) {
+        val t = 4f * d
+        val foot = 18f * d
+        paint.shader = LinearGradient(x, 0f, x + foot, 0f, ShelfArt.BRASS_DARK, ShelfArt.BRASS, Shader.TileMode.CLAMP)
+        c.drawRect(x, base - 2f * d, x + foot, base, paint)
+        val up = RectF(x, base - height, x + t, base)
+        paint.shader = LinearGradient(x, 0f, x + t, 0f, intArrayOf(ShelfArt.BRASS_DARK, ShelfArt.BRASS_LIGHT, ShelfArt.BRASS), null, Shader.TileMode.CLAMP)
+        c.drawRoundRect(up, t, t, paint)
+        paint.shader = null
+        paint.color = 0x55000000
+        c.drawRect(x + t, base - height + 6f * d, x + t + 4f * d, base - 2f * d, paint)
+    }
+}
+
+/** The brass plate naming a section; the first one also carries the top of the cabinet. */
+@SuppressLint("ViewConstructor")
+class ShelfHeaderView(context: Context) : CabinetRow(context) {
+    private var title = ""
+    private var detail = ""
+    private var top = false
+    private val crown = 16f * d
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        textSize = 13.5f * d
+        letterSpacing = 0.18f
+        color = ShelfArt.ENGRAVE
+        textAlign = Paint.Align.CENTER
+    }
+    private val detailPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        textSize = 12f * d
+        color = 0xCCEFE2C8.toInt()
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun bind(title: String, detail: String, top: Boolean) {
+        this.title = title.uppercase()
+        this.detail = detail
+        this.top = top
+        contentDescription = "$title, $detail"
+        requestLayout()
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val h = (if (top) crown else 0f) + 70f * d
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        drawWall(c)
+        val y0 = if (top) crown else 0f
+        if (top) {
+            // The cabinet's top board, with a moulded lip.
+            paint.shader = ShelfArt.post(d)
+            c.drawRect(0f, 0f, w, crown, paint)
+            paint.shader = LinearGradient(0f, 0f, 0f, crown, intArrayOf(0x40FFFFFF, 0x00000000, 0x80000000.toInt()), null, Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, crown, paint)
+            paint.shader = LinearGradient(0f, crown, 0f, crown + 22f * d, 0xAA000000.toInt(), 0, Shader.TileMode.CLAMP)
+            c.drawRect(0f, crown, w, crown + 22f * d, paint)
+            paint.shader = null
+        } else {
+            paint.shader = LinearGradient(0f, 0f, 0f, 22f * d, 0x99000000.toInt(), 0, Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, 22f * d, paint)
+            paint.shader = null
+        }
+        // The plate, sized to its words, screwed to the wall.
+        val textW = titlePaint.measureText(title)
+        val plateW = max(textW + 44f * d, 130f * d).coerceAtMost(w - 2 * postW - 24f * d)
+        val plate = RectF(w / 2f - plateW / 2f, y0 + 12f * d, w / 2f + plateW / 2f, y0 + 40f * d)
+        paint.color = 0x66000000
+        c.drawRoundRect(RectF(plate).apply { offset(1.5f * d, 2.5f * d) }, 4f * d, 4f * d, paint)
+        paint.shader = LinearGradient(
+            0f, plate.top, 0f, plate.bottom,
+            intArrayOf(ShelfArt.BRASS_LIGHT, ShelfArt.BRASS, ShelfArt.BRASS_DARK), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+        )
+        c.drawRoundRect(plate, 4f * d, 4f * d, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 0.8f * d
+        paint.color = 0x66FFFFFF
+        c.drawRoundRect(RectF(plate).apply { inset(2.5f * d, 2.5f * d) }, 2.5f * d, 2.5f * d, paint)
+        paint.style = Paint.Style.FILL
+        for (sx in listOf(plate.left + 8f * d, plate.right - 8f * d)) {
+            paint.color = ShelfArt.BRASS_DARK
+            c.drawCircle(sx, plate.centerY(), 2.2f * d, paint)
+            paint.color = 0x99FFFFFF.toInt()
+            c.drawCircle(sx - 0.6f * d, plate.centerY() - 0.6f * d, 0.8f * d, paint)
+        }
+        val ty = plate.centerY() - (titlePaint.descent() + titlePaint.ascent()) / 2f
+        // Engraved: a light line under dark letters.
+        titlePaint.color = 0x66FFFFFF
+        c.drawText(title, w / 2f, ty + 0.8f * d, titlePaint)
+        titlePaint.color = ShelfArt.ENGRAVE
+        c.drawText(title, w / 2f, ty, titlePaint)
+        c.drawText(detail, w / 2f, plate.bottom + 18f * d, detailPaint)
+        drawPosts(c)
+    }
+}
+
+/** "Show all 57" under a long section. */
+@SuppressLint("ViewConstructor")
+class ShelfMoreView(context: Context) : CabinetRow(context) {
+    val button = TextView(context).apply {
+        setTextColor(0xFFF3E5C4.toInt())
+        textSize = 14f
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+        gravity = Gravity.CENTER
+        val pad = (12 * resources.displayMetrics.density).toInt()
+        setPadding(pad * 2, pad, pad * 2, pad)
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x40FFFFFF),
+            android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20f * resources.displayMetrics.density
+                setColor(0x55000000)
+                setStroke((1 * resources.displayMetrics.density).toInt(), ShelfArt.BRASS)
+            },
+            null,
+        )
+    }
+
+    init {
+        addView(button, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((64 * d).toInt(), MeasureSpec.EXACTLY))
+    }
+
+    override fun onDraw(c: Canvas) {
+        drawWall(c)
+        drawTopShadow(c, 20f * d)
+        drawPosts(c)
+    }
+}
+
+/** The plinth the bookcase stands on. */
+class ShelfBaseView(context: Context) : CabinetRow(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (110 * d).toInt())
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val plinth = 30f * d
+        drawWall(c)
+        drawTopShadow(c, 20f * d)
+        drawPosts(c)
+        paint.shader = ShelfArt.post(d)
+        c.drawRect(0f, 0f, w, plinth, paint)
+        paint.shader = LinearGradient(0f, 0f, 0f, plinth, intArrayOf(0x50FFFFFF, 0x00000000, 0x90000000.toInt()), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, plinth, paint)
+        // The floor below the bookcase (room for the "New note" button).
+        paint.shader = LinearGradient(0f, plinth, 0f, height.toFloat(), 0xFF2A1A0F.toInt(), 0xFF1E130B.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(0f, plinth, w, height.toFloat(), paint)
+        paint.shader = null
+    }
+}
+
+// ====================================================================== books
+
+/** Note thumbnails, decoded once and kept while they are current. */
+class ThumbCache {
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
+    fun get(n: NoteSummary): Bitmap? {
+        val path = n.thumbnailPath ?: return null
+        val key = "$path@${n.updatedAt}"
+        cache.get(key)?.let { return it }
+        val bmp = runCatching { BitmapFactory.decodeFile(path) }.getOrNull() ?: return null
+        cache.put(key, bmp)
+        return bmp
+    }
+}
+
+/**
+ * A book seen slightly from above and to the left: the cover facing out, with the top edge
+ * and the fore-edge of the pages showing. Notebooks are leather hardcovers with a gilt frame
+ * and a paper title label; loose notes are paper booklets with their first page on the cover,
+ * a turned-down corner, and a red ribbon when they are favourites.
+ */
+class BookView(context: Context) : View(context) {
+    private val d = resources.displayMetrics.density
+    private var notebook: ShelfNotebook? = null
+    private var note: ShelfNote? = null
+    private var thumb: Bitmap? = null
+
+    /** 0.86–1 of the shelf's height, varied per book like a real shelf. */
+    var heightFactor = 1f
+        private set
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val path = Path()
+    private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private var titleLayout: StaticLayout? = null
+    private var layoutKey = ""
+
+    init {
+        isClickable = true
+        isFocusable = true
+        isLongClickable = true
+    }
+
+    fun showNotebook(b: ShelfNotebook) {
+        notebook = b
+        note = null
+        thumb = null
+        heightFactor = 0.88f + (abs(b.folder.id.hashCode()) % 13) / 100f
+        val res = context.resources
+        val notes = res.getQuantityString(R.plurals.note_count, b.notes, b.notes)
+        contentDescription = context.getString(R.string.shelf_notebook_desc, b.folder.name, notes)
+        layoutKey = ""
+        invalidate()
+    }
+
+    fun showNote(n: ShelfNote, bmp: Bitmap?) {
+        note = n
+        notebook = null
+        thumb = bmp
+        heightFactor = 0.80f + (abs(n.note.id.hashCode()) % 9) / 100f
+        contentDescription = context.getString(
+            if (n.favorite) R.string.shelf_note_fav_desc else R.string.shelf_note_desc,
+            n.note.title.ifBlank { context.getString(R.string.untitled) },
+        )
+        layoutKey = ""
+        invalidate()
+    }
+
+    override fun setPressed(pressed: Boolean) {
+        super.setPressed(pressed)
+        // Pressing a book lifts it a little off the shelf, as if taking it down.
+        animate().translationY(if (pressed) -6f * d else 0f).setDuration(110).start()
+    }
+
+    override fun onDraw(c: Canvas) {
+        notebook?.let { drawNotebook(c, it) }
+        note?.let { drawNote(c, it) }
+    }
+
+    // ------------------------------------------------------------------ shared 3D block
+
+    /** The top edge and fore-edge of the book (pages, between the boards). */
+    private fun drawBlock(c: Canvas, top: Float, depth: Float, board: Int, pages: Int, pageLines: Int) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cr = w - depth
+        // Fore-edge (right side).
+        path.reset()
+        path.moveTo(cr, top + depth); path.lineTo(w, top); path.lineTo(w, h - depth); path.lineTo(cr, h); path.close()
+        paint.shader = LinearGradient(cr, 0f, w, 0f, ColorUtils.blendARGB(pages, Color.BLACK, 0.08f), ColorUtils.blendARGB(pages, Color.BLACK, 0.3f), Shader.TileMode.CLAMP)
+        c.drawPath(path, paint)
+        paint.shader = null
+        line.strokeWidth = 0.5f * d
+        line.color = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(pages, Color.BLACK, 0.4f), 110)
+        for (k in 1..pageLines) {
+            val t = depth * k / (pageLines + 1)
+            c.drawLine(cr + t, top + depth - t, cr + t, h - t, line)
+        }
+        // Top edge.
+        path.reset()
+        path.moveTo(0f, top + depth); path.lineTo(depth, top); path.lineTo(w, top); path.lineTo(cr, top + depth); path.close()
+        paint.color = ColorUtils.blendARGB(pages, Color.WHITE, 0.25f)
+        c.drawPath(path, paint)
+        for (k in 1..pageLines) {
+            val t = depth * k / (pageLines + 1)
+            c.drawLine(depth - t, top + t, w - t, top + t, line)
+        }
+        // The back board, just visible along the far edges.
+        line.color = board
+        line.strokeWidth = 1.3f * d
+        c.drawLine(depth, top + 0.6f * d, w - 0.6f * d, top + 0.6f * d, line)
+        c.drawLine(w - 0.6f * d, top, w - 0.6f * d, h - depth, line)
+    }
+
+    // ------------------------------------------------------------------ notebook
+
+    private fun drawNotebook(c: Canvas, b: ShelfNotebook) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val depth = 6f * d
+        val color = b.folder.color
+        val dark = ColorUtils.blendARGB(color, Color.BLACK, 0.35f)
+        drawBlock(c, 0f, depth, dark, ShelfArt.PAGES, 4)
+
+        val cover = RectF(0f, depth, w - depth, h)
+        val hinge = cover.width() * 0.11f
+        // The spine wraps over the top edge at the left.
+        path.reset()
+        path.moveTo(0f, depth); path.lineTo(depth, 0f); path.lineTo(depth + hinge, 0f); path.lineTo(hinge, depth); path.close()
+        paint.color = dark
+        c.drawPath(path, paint)
+
+        // Leather: colour, grain, and light falling from the top left.
+        paint.color = color
+        c.drawRoundRect(cover, 2f * d, 2f * d, paint)
+        paint.shader = ShelfArt.leather(d)
+        c.drawRect(cover, paint)
+        paint.shader = LinearGradient(
+            cover.left, cover.top, cover.right, cover.bottom,
+            intArrayOf(0x38FFFFFF, 0x00FFFFFF, 0x00000000, 0x55000000), floatArrayOf(0f, 0.35f, 0.6f, 1f), Shader.TileMode.CLAMP,
+        )
+        c.drawRect(cover, paint)
+        // Hinge: a darker band with a pressed groove.
+        paint.shader = LinearGradient(0f, 0f, hinge, 0f, ColorUtils.setAlphaComponent(Color.BLACK, 110), ColorUtils.setAlphaComponent(Color.BLACK, 40), Shader.TileMode.CLAMP)
+        c.drawRect(cover.left, cover.top, cover.left + hinge, cover.bottom, paint)
+        paint.shader = null
+        line.strokeWidth = 1f * d
+        line.color = 0x66000000
+        c.drawLine(hinge, cover.top, hinge, cover.bottom, line)
+        line.color = 0x30FFFFFF
+        c.drawLine(hinge + 1.2f * d, cover.top, hinge + 1.2f * d, cover.bottom, line)
+
+        // Gilt frame, two fine lines.
+        line.color = ShelfArt.GILT
+        line.strokeWidth = 1f * d
+        val frame = RectF(hinge + 6f * d, cover.top + 6f * d, cover.right - 6f * d, cover.bottom - 6f * d)
+        c.drawRect(frame, line)
+        line.strokeWidth = 0.6f * d
+        line.color = ColorUtils.setAlphaComponent(ShelfArt.GILT, 170)
+        frame.inset(3f * d, 3f * d)
+        c.drawRect(frame, line)
+
+        // Paper title label.
+        val labelL = hinge + 13f * d
+        val labelR = cover.right - 11f * d
+        val labelW = (labelR - labelL).coerceAtLeast(20f * d)
+        val title = b.folder.name.ifBlank { context.getString(R.string.untitled_notebook) }
+        val layout = titleLayout(title, labelW - 8f * d, serif = true, maxLines = 3, maxSp = 14f, minSp = 9.5f, color = ShelfArt.INK, centre = true)
+        val labelH = max(layout.height + 14f * d, cover.height() * 0.22f)
+        val labelT = cover.top + cover.height() * 0.2f
+        val label = RectF(labelL, labelT, labelR, labelT + labelH)
+        paint.color = 0x55000000
+        c.drawRect(RectF(label).apply { offset(0.8f * d, 1.2f * d) }, paint)
+        paint.color = ShelfArt.LABEL
+        c.drawRect(label, paint)
+        paint.shader = LinearGradient(0f, label.top, 0f, label.bottom, 0x00000000, 0x22000000, Shader.TileMode.CLAMP)
+        c.drawRect(label, paint)
+        paint.shader = null
+        line.color = 0xAA5A4630.toInt()
+        line.strokeWidth = 0.7f * d
+        c.drawRect(RectF(label).apply { inset(2.5f * d, 2.5f * d) }, line)
+        c.save()
+        c.translate(label.left + 4f * d, label.centerY() - layout.height / 2f)
+        layout.draw(c)
+        c.restore()
+
+        // How many notes, in gilt small capitals.
+        smallPaint.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        smallPaint.textSize = 9f * d
+        smallPaint.letterSpacing = 0.12f
+        smallPaint.color = ShelfArt.GILT
+        smallPaint.textAlign = Paint.Align.CENTER
+        val res = context.resources
+        val cx = (hinge + cover.right) / 2f
+        var y = label.bottom + 18f * d
+        val lines = buildList {
+            add(res.getQuantityString(R.plurals.note_count, b.notes, b.notes).uppercase())
+            if (b.sections > 0) add(res.getQuantityString(R.plurals.section_count, b.sections, b.sections).uppercase())
+        }
+        for (t in lines) {
+            if (y > cover.bottom - 12f * d) break
+            c.drawText(TextUtils.ellipsize(t, smallPaint, labelW, TextUtils.TruncateAt.END).toString(), cx, y, smallPaint)
+            y += 12f * d
+        }
+    }
+
+    // ------------------------------------------------------------------ loose note
+
+    private fun drawNote(c: Canvas, n: ShelfNote) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val ribbon = 10f * d
+        val top = ribbon
+        val depth = 3.5f * d
+        drawBlock(c, top, depth, ShelfArt.PAPER_EDGE, ShelfArt.PAPER, 2)
+
+        val cover = RectF(0f, top + depth, w - depth, h)
+        val fold = min(16f * d, cover.width() * 0.2f)
+        // Paper cover with the top-right corner turned down.
+        path.reset()
+        path.moveTo(cover.left, cover.top)
+        path.lineTo(cover.right - fold, cover.top)
+        path.lineTo(cover.right, cover.top + fold)
+        path.lineTo(cover.right, cover.bottom)
+        path.lineTo(cover.left, cover.bottom)
+        path.close()
+        paint.color = ShelfArt.PAPER
+        c.drawPath(path, paint)
+        paint.shader = LinearGradient(cover.left, cover.top, cover.right, cover.bottom, 0x00000000, 0x26000000, Shader.TileMode.CLAMP)
+        c.drawPath(path, paint)
+        paint.shader = null
+
+        // The first page, as a picture on the cover.
+        val pic = RectF(cover.left + 6f * d, cover.top + 6f * d, cover.right - 6f * d, cover.top + cover.height() * 0.62f)
+        c.save()
+        c.clipRect(pic)
+        val bmp = thumb
+        if (bmp != null && !bmp.isRecycled) {
+            val scale = max(pic.width() / bmp.width, pic.height() / bmp.height)
+            val sw = bmp.width * scale
+            c.drawBitmap(bmp, null, RectF(pic.left + (pic.width() - sw) / 2f, pic.top, pic.left + (pic.width() + sw) / 2f, pic.top + bmp.height * scale), bmpPaint)
+        } else {
+            paint.color = Color.WHITE
+            c.drawRect(pic, paint)
+            line.color = 0x332F6FD6
+            line.strokeWidth = 0.7f * d
+            var ly = pic.top + 10f * d
+            while (ly < pic.bottom) { c.drawLine(pic.left, ly, pic.right, ly, line); ly += 8f * d }
+            line.color = 0x55D32F2F
+            c.drawLine(pic.left + 10f * d, pic.top, pic.left + 10f * d, pic.bottom, line)
+        }
+        c.restore()
+        line.color = 0x33000000
+        line.strokeWidth = 0.7f * d
+        c.drawRect(pic, line)
+
+        // The turned-down corner, with its shadow.
+        path.reset()
+        path.moveTo(cover.right - fold, cover.top)
+        path.lineTo(cover.right - fold, cover.top + fold)
+        path.lineTo(cover.right, cover.top + fold)
+        path.close()
+        paint.color = 0x33000000
+        c.save()
+        c.translate(-1f * d, 1.2f * d)
+        c.drawPath(path, paint)
+        c.restore()
+        paint.shader = LinearGradient(cover.right - fold, cover.top, cover.right, cover.top + fold, ShelfArt.PAPER_EDGE, 0xFFD5CBB5.toInt(), Shader.TileMode.CLAMP)
+        c.drawPath(path, paint)
+        paint.shader = null
+
+        // Title and date below the picture.
+        val textW = cover.width() - 12f * d
+        val title = n.note.title.ifBlank { context.getString(R.string.untitled) }
+        val layout = titleLayout(title, textW, serif = false, maxLines = 2, maxSp = 12f, minSp = 10f, color = 0xFF2B2B2B.toInt(), centre = false)
+        val ty = pic.bottom + 6f * d
+        c.save()
+        c.clipRect(cover.left, ty, cover.right, cover.bottom - 2f * d)
+        c.translate(cover.left + 6f * d, ty)
+        layout.draw(c)
+        c.restore()
+        val dateY = ty + layout.height + 12f * d
+        if (dateY < cover.bottom - 4f * d) {
+            smallPaint.typeface = Typeface.DEFAULT
+            smallPaint.textSize = 9f * d
+            smallPaint.letterSpacing = 0f
+            smallPaint.color = 0xFF7A7468.toInt()
+            smallPaint.textAlign = Paint.Align.LEFT
+            val date = android.text.format.DateUtils.formatDateTime(context, n.note.updatedAt, android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
+            c.drawText(date, cover.left + 6f * d, dateY, smallPaint)
+        }
+
+        // A red ribbon bookmark for favourites, coming out of the top of the pages.
+        if (n.favorite) {
+            val rx = w * 0.62f
+            val rw = 6.5f * d
+            path.reset()
+            path.moveTo(rx, top + depth * 0.6f)
+            path.lineTo(rx, 1f * d)
+            path.lineTo(rx + rw / 2f, 4f * d)
+            path.lineTo(rx + rw, 1f * d)
+            path.lineTo(rx + rw, top + depth * 0.6f)
+            path.close()
+            paint.shader = LinearGradient(rx, 0f, rx + rw, 0f, ShelfArt.RIBBON, ColorUtils.blendARGB(ShelfArt.RIBBON, Color.BLACK, 0.35f), Shader.TileMode.CLAMP)
+            c.drawPath(path, paint)
+            paint.shader = null
+        }
+    }
+
+    /** The title, wrapped and shrunk to fit [maxLines] lines. */
+    private fun titleLayout(
+        text: String, width: Float, serif: Boolean, maxLines: Int, maxSp: Float, minSp: Float, color: Int, centre: Boolean,
+    ): StaticLayout {
+        val w = width.toInt().coerceAtLeast(1)
+        val key = "$text|$w|$serif"
+        titleLayout?.let { if (key == layoutKey) return it }
+        titlePaint.typeface = if (serif) Typeface.create(Typeface.SERIF, Typeface.BOLD) else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        titlePaint.color = color
+        var sp = maxSp
+        var layout: StaticLayout
+        while (true) {
+            titlePaint.textSize = sp * d
+            layout = StaticLayout.Builder.obtain(text, 0, text.length, titlePaint, w)
+                .setAlignment(if (centre) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .setMaxLines(maxLines)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .build()
+            val fits = layout.lineCount <= maxLines && (0 until layout.lineCount).none { layout.getEllipsisCount(it) > 0 }
+            if (fits || sp <= minSp) break
+            sp -= 0.5f
+        }
+        titleLayout = layout
+        layoutKey = key
+        return layout
+    }
+}
+
+// ====================================================================== adapter
+
+/** The bookcase as a list of rows, so any number of books scroll smoothly. */
+class ShelfAdapter(
+    private val actions: ShelfActions,
+    private val columns: () -> Int,
+) : ListAdapter<Shelf.Row, RecyclerView.ViewHolder>(DIFF) {
+
+    private val thumbs = ThumbCache()
+
+    private class Holder(v: View) : RecyclerView.ViewHolder(v)
+
+    override fun getItemViewType(position: Int) = when (getItem(position)) {
+        is Shelf.Row.Header -> 0
+        is Shelf.Row.Books, is Shelf.Row.Empty -> 1
+        is Shelf.Row.More -> 2
+        Shelf.Row.Base -> 3
+    }
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val v: View = when (viewType) {
+            0 -> ShelfHeaderView(parent.context)
+            1 -> ShelfRowView(parent.context, actions, thumbs)
+            2 -> ShelfMoreView(parent.context)
+            else -> ShelfBaseView(parent.context)
+        }
+        v.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        return Holder(v)
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val ctx = holder.itemView.context
+        when (val row = getItem(position)) {
+            is Shelf.Row.Header -> {
+                val title = ctx.getString(if (row.section == Shelf.Section.NOTEBOOKS) R.string.shelf_notebooks else R.string.shelf_notes)
+                val count = ctx.resources.getQuantityString(
+                    if (row.section == Shelf.Section.NOTEBOOKS) R.plurals.shelf_notebook_count else R.plurals.note_count,
+                    row.count, row.count,
+                )
+                (holder.itemView as ShelfHeaderView).bind(title, ctx.getString(R.string.shelf_detail, count), row.top)
+            }
+            is Shelf.Row.Books -> (holder.itemView as ShelfRowView).bindBooks(row.items, columns(), row.last)
+            is Shelf.Row.Empty -> (holder.itemView as ShelfRowView).bindEmpty(row.section)
+            is Shelf.Row.More -> {
+                val b = (holder.itemView as ShelfMoreView).button
+                b.text = if (row.expanded) ctx.getString(R.string.shelf_show_fewer)
+                else ctx.getString(R.string.shelf_show_all, row.total)
+                b.setOnClickListener { actions.toggleSection(row.section) }
+            }
+            Shelf.Row.Base -> Unit
+        }
+    }
+
+    companion object {
+        private val DIFF = object : DiffUtil.ItemCallback<Shelf.Row>() {
+            override fun areItemsTheSame(a: Shelf.Row, b: Shelf.Row) = a.key == b.key
+            override fun areContentsTheSame(a: Shelf.Row, b: Shelf.Row) = a == b
+        }
+    }
+}

@@ -187,6 +187,29 @@
     <string name="shape_needs_outline_or_fill">A shape needs an outline or a fill, or it would be invisible</string>
 
     <!-- Library -->
+    <string name="view_home">Home</string>
+    <string name="home">Home</string>
+    <string name="home_subtitle">Your bookshelf</string>
+    <string name="in_notebook">Notebook</string>
+    <string name="in_section">Section of %s</string>
+    <string name="shelf_notebooks">Notebooks</string>
+    <string name="shelf_notes">Loose notes</string>
+    <string name="shelf_detail">%s · A–Z</string>
+    <plurals name="shelf_notebook_count">
+        <item quantity="one">%d notebook</item>
+        <item quantity="other">%d notebooks</item>
+    </plurals>
+    <string name="shelf_show_all">Show all %d ▾</string>
+    <string name="shelf_show_fewer">Show fewer ▴</string>
+    <string name="shelf_no_notebooks">No notebooks yet. Tap to make one.</string>
+    <string name="shelf_no_notes">No loose notes. Tap to write one.</string>
+    <string name="shelf_empty_notebooks">No notebooks on this shelf yet</string>
+    <string name="shelf_empty_notebooks_hint">Tap here to make your first notebook</string>
+    <string name="shelf_empty_notes">No loose notes</string>
+    <string name="shelf_empty_notes_hint">Notes that aren’t in a notebook stand here</string>
+    <string name="shelf_notebook_desc">%1$s, notebook, %2$s</string>
+    <string name="shelf_note_desc">%s, note</string>
+    <string name="shelf_note_fav_desc">%s, note, favourite</string>
     <string name="view_notebooks">Notebooks</string>
     <string name="view_all">All notes</string>
     <string name="view_recent">Recent</string>
