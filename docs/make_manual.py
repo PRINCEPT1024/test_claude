@@ -221,13 +221,28 @@ def feature_list(story, items):
 # ---------------------------------------------------------------------------------- content
 
 FREE_FEATURES = [
-    dict(num="A1", title="Notebooks, sections, tags and favourites", group="free",
-         where="Home screen. The tabs along the top are <b>Notebooks · All notes · Recent · Favourites</b>; "
-               "<b>New notebook</b> is in the toolbar.",
-         what="Organise notes the way you organise paper: notebooks with coloured covers, sections inside "
-              "notebooks, and tags that cut across all of them. Favourites and Recent give you one-tap access "
-              "to what you use most.",
+    dict(num="A1", title="The bookshelf, notebooks, sections, tags and favourites", group="free",
+         where="The app opens on the <b>Home</b> bookshelf. The tabs along the top are "
+               "<b>Home · Notebooks · All notes · Recent · Favourites</b>; <b>New notebook</b> is in the toolbar.",
+         what="Organise notes the way you organise paper: notebooks with coloured covers standing on a wooden "
+              "bookshelf, sections inside notebooks, and tags that cut across all of them. Favourites and "
+              "Recent give you one-tap access to what you use most.",
          how_to=[
+             "The <b>Home</b> bookshelf has two parts. The upper shelves hold your <b>Notebooks</b> as "
+             "hardcover books in their cover colours; the lower shelves hold <b>Loose notes</b>, the notes "
+             "that are not in any notebook, as paper booklets with a small preview of the first page. A red "
+             "ribbon marks a favourite.",
+             "Both parts are sorted A–Z by name. Numbers sort the way you count (<i>Week 2</i> before "
+             "<i>Week 10</i>), and capital letters and accents do not change the order.",
+             "Scroll the shelf up and down to see everything. When a part fills more than three shelves it "
+             "shows two, with a <b>Show all</b> button below; tap it to unfold the rest and "
+             "<b>Show fewer</b> to fold them away again.",
+             "Tap a book to open it; long-press it for its menu. Tap an empty shelf to make your first "
+             "notebook or note.",
+             "Inside a notebook, the top bar takes the notebook’s cover colour and reads <b>Notebook</b> "
+             "(or <b>Section of …</b>), so you always know where you are. Tap the <b>house</b> button in the "
+             "top bar, or the <b>Home</b> tab, to go straight back to the bookshelf; the back arrow goes up "
+             "one level.",
              "Tap <b>New notebook</b>, give it a name (for example <i>Biology</i>) and choose a cover colour.",
              "Open the notebook and use <b>New section</b> to split it up (for example <i>Week 3</i>). "
              "<b>New note</b> inside a notebook or section puts the note there.",
@@ -650,7 +665,7 @@ def build(path):
                 "glance."), Spacer(1, 10)]
     rows = [["", "Feature", "Where to find it", "Internet?"]]
     overview_free = [
-        ("A1", "Notebooks, sections, tags, favourites", "Home screen tabs", "No"),
+        ("A1", "Bookshelf, notebooks, tags, favourites", "Home bookshelf and tabs", "No"),
         ("A2", "Search, including handwriting", "Home → Search", "Once (model)"),
         ("A3", "Backup to Google Drive", "Home ⋮ → Automatic backup", "For Drive"),
         ("A4", "Import PDFs and pictures", "Home ⋮ → Import…", "No"),
@@ -683,8 +698,11 @@ def build(path):
               P("* Transcription runs on the phone, but Android may need to download the speech model for your "
                 "language the first time.", "small"), Spacer(1, 12)]
     story += [P("Finding your way around", "h2")] + bullets([
-        "<b>Home screen</b>: your notebooks and notes. The toolbar has Search, New notebook, Today and Ask my "
-        "notes; the ⋮ menu has Review flashcards, Claude API key, Import…, backup and Theme.",
+        "<b>Home bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
+        "The toolbar has Search, New notebook, Today and Ask my notes; the ⋮ menu has Review flashcards, "
+        "Claude API key, Import…, backup and Theme.",
+        "<b>Getting back home</b>: from any list or notebook, tap the <b>house</b> button in the top bar or the "
+        "<b>Home</b> tab. Inside a notebook the top bar is tinted in the notebook’s colour.",
         "<b>Note editor</b>: the toolbar has Undo, Redo, the microphone, the focus timer and Study. Tools "
         "(pen, highlighter, eraser, text, lasso, shapes, pictures) are along the tool bar; everything else is "
         "in the ⋮ menu.",
