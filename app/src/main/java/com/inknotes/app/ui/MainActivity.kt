@@ -54,6 +54,8 @@ import com.inknotes.app.model.NotePlacement
 import com.inknotes.app.model.NoteSearch
 import com.inknotes.app.model.NoteSummary
 import com.inknotes.app.model.Shelf
+import com.inknotes.app.model.SortOrder
+import com.inknotes.app.model.Sorting
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -180,7 +182,7 @@ class MainActivity : AppCompatActivity() {
         adapter = LibraryAdapter()
         grid.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int =
-                if (adapter.currentList.getOrNull(position) is Row.Header) span else 1
+                when (adapter.currentList.getOrNull(position)) { is Row.Header, is Row.SortBar -> span; else -> 1 }
         }
         list.layoutManager = grid
         list.adapter = adapter
@@ -234,6 +236,8 @@ class MainActivity : AppCompatActivity() {
     private sealed class Row {
         abstract val key: String
         data class Header(val text: String) : Row() { override val key = "h:$text" }
+        /** The list's order, at its top (tap to change). */
+        data class SortBar(val label: String) : Row() { override val key = "sort" }
         data class FolderRow(val folder: Folder, val count: Int, val sections: Int) : Row() {
             override val key = "f:${folder.id}"
         }
@@ -252,6 +256,9 @@ class MainActivity : AppCompatActivity() {
         fun folderRow(f: Folder) = Row.FolderRow(f, library.countIn(f.id, ids), library.children(f.id).size)
 
         val q = NoteSearch.parse(query)
+        val order = SortPrefs.list(this)
+        val untitled = getString(R.string.untitled)
+        fun sortNotes(list: List<NoteSummary>) = Sorting.notes(list, order, untitled)
         val home = mode == Mode.HOME && q.isEmpty
         shelf.isVisible = home
         list.isVisible = !home
@@ -280,9 +287,9 @@ class MainActivity : AppCompatActivity() {
         when (mode) {
             Mode.HOME -> Unit // drawn by renderShelf
             Mode.NOTEBOOKS -> {
-                val folders = library.children(folderId)
+                val folders = Sorting.folders(library.children(folderId), order, Sorting.folderDates(library, notes))
                 val here = library.notesIn(folderId, ids).toSet()
-                val inside = notes.filter { it.id in here }
+                val inside = sortNotes(notes.filter { it.id in here })
                 if (folders.isNotEmpty()) {
                     rows += Row.Header(getString(if (folderId == null) R.string.header_notebooks else R.string.header_sections))
                     folders.forEach { rows += folderRow(it) }
@@ -291,11 +298,11 @@ class MainActivity : AppCompatActivity() {
                     if (folders.isNotEmpty()) rows += Row.Header(getString(R.string.header_notes))
                     inside.forEach { rows += noteRow(it) }
                 }
-                show(rows, getString(if (folderId == null) R.string.empty_notes else R.string.empty_folder))
+                show(rows, getString(if (folderId == null) R.string.empty_notes else R.string.empty_folder), sortable = true)
             }
             Mode.ALL -> {
-                notes.forEach { rows += noteRow(it) }
-                show(rows, getString(R.string.empty_notes))
+                sortNotes(notes).forEach { rows += noteRow(it) }
+                show(rows, getString(R.string.empty_notes), sortable = true)
             }
             Mode.RECENT -> {
                 notes.filter { library.placement(it.id).lastOpenedAt > 0 }
@@ -305,21 +312,24 @@ class MainActivity : AppCompatActivity() {
                 show(rows, getString(R.string.empty_recent))
             }
             Mode.FAVORITES -> {
-                notes.filter { library.placement(it.id).favorite }.forEach { rows += noteRow(it) }
-                show(rows, getString(R.string.empty_favorites))
+                sortNotes(notes.filter { library.placement(it.id).favorite }).forEach { rows += noteRow(it) }
+                show(rows, getString(R.string.empty_favorites), sortable = true)
             }
             Mode.TAG -> {
                 val t = tag?.lowercase()
-                notes.filter { n -> library.placement(n.id).tags.any { it.lowercase() == t } }.forEach { rows += noteRow(it) }
-                show(rows, getString(R.string.empty_notes))
+                sortNotes(notes.filter { n -> library.placement(n.id).tags.any { it.lowercase() == t } }).forEach { rows += noteRow(it) }
+                show(rows, getString(R.string.empty_notes), sortable = true)
             }
         }
     }
 
-    private fun show(rows: List<Row>, empty: String) {
-        adapter.submitList(rows)
+    private fun show(rows: List<Row>, empty: String, sortable: Boolean = false) {
+        val items = rows.count { it is Row.FolderRow || it is Row.NoteRow }
+        // Only worth offering once there are two things to put in order.
+        val shown = if (sortable && items >= 2) listOf(Row.SortBar(ShelfAdapter.sortLabel(this, SortPrefs.list(this)))) + rows else rows
+        adapter.submitList(shown)
         emptyView.text = empty
-        emptyView.isVisible = rows.none { it !is Row.Header }
+        emptyView.isVisible = items == 0
     }
 
     private fun relative(t: Long) = DateUtils.getRelativeTimeSpanString(t).toString()
@@ -362,6 +372,18 @@ class MainActivity : AppCompatActivity() {
             if (!openSections.add(section)) openSections.remove(section)
             renderShelf()
         }
+        override fun sortSection(section: Shelf.Section, order: SortOrder, anchor: View) {
+            val notebooks = section == Shelf.Section.NOTEBOOKS
+            ShelfSortPanel.show(
+                anchor,
+                getString(if (notebooks) R.string.sort_shelf_notebooks else R.string.sort_shelf_notes),
+                order,
+                if (notebooks) getString(R.string.sort_notebook_footnote) else null,
+            ) { picked ->
+                SortPrefs.setShelf(this@MainActivity, section, picked)
+                renderShelf()
+            }
+        }
     }
 
     private fun setUpShelf() {
@@ -381,10 +403,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Notebooks and loose notes, A–Z, on their shelves. */
+    /** Notebooks and loose notes, each in its chosen order, on their shelves. */
     private fun renderShelf(force: Boolean = false) {
         val ids = notes.map { it.id }
-        val notebooks = Shelf.sortedByName(library.children(null)) { it.name }.map { f ->
+        val orders = Shelf.Section.entries.associateWith { SortPrefs.shelf(this, it) }
+        val dates = Sorting.folderDates(library, notes)
+        val notebooks = Sorting.folders(library.children(null), orders.getValue(Shelf.Section.NOTEBOOKS), dates).map { f ->
             ShelfNotebook(f, library.countIn(f.id, ids), library.children(f.id).size)
         }
         val untitled = getString(R.string.untitled)
@@ -392,10 +416,10 @@ class MainActivity : AppCompatActivity() {
             val fid = library.placement(n.id).folderId
             fid == null || library.folder(fid) == null
         }
-        val looseBooks = Shelf.sortedByName(loose) { it.title.ifBlank { untitled } }.map { n ->
+        val looseBooks = Sorting.notes(loose, orders.getValue(Shelf.Section.NOTES), untitled).map { n ->
             ShelfNote(n, library.placement(n.id).favorite)
         }
-        val rows = Shelf.rows(notebooks, looseBooks, shelfColumns, openSections)
+        val rows = Shelf.rows(notebooks, looseBooks, shelfColumns, openSections, orders)
         if (force) shelfAdapter.submitList(null)
         shelfAdapter.submitList(rows)
     }
@@ -951,6 +975,21 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    /** How notebooks, sections and notes are listed (inside notebooks and in the note lists). */
+    private fun showSortDialog() {
+        val orders = SortOrder.entries
+        val current = SortPrefs.list(this)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.sort_list_title)
+            .setSingleChoiceItems(orders.map { ShelfAdapter.sortLabel(this, it) }.toTypedArray(), orders.indexOf(current)) { dialog, which ->
+                SortPrefs.setList(this, orders[which])
+                dialog.dismiss()
+                render()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     /** Every flashcard due today, from all notes. */
     private fun reviewDueCards() {
         lifecycleScope.launch {
@@ -971,6 +1010,10 @@ class MainActivity : AppCompatActivity() {
             val text: TextView = view.findViewById(R.id.header)
         }
 
+        inner class SortHolder(view: View) : RecyclerView.ViewHolder(view) {
+            val button: com.google.android.material.button.MaterialButton = view.findViewById(R.id.sort)
+        }
+
         inner class FolderHolder(view: View) : RecyclerView.ViewHolder(view) {
             val card: MaterialCardView = view.findViewById(R.id.cover)
             val name: TextView = view.findViewById(R.id.name)
@@ -989,6 +1032,7 @@ class MainActivity : AppCompatActivity() {
             is Row.Header -> 0
             is Row.FolderRow -> 1
             is Row.NoteRow -> 2
+            is Row.SortBar -> 3
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
@@ -996,6 +1040,7 @@ class MainActivity : AppCompatActivity() {
             return when (viewType) {
                 0 -> HeaderHolder(inf.inflate(R.layout.item_header, parent, false))
                 1 -> FolderHolder(inf.inflate(R.layout.item_folder, parent, false))
+                3 -> SortHolder(inf.inflate(R.layout.item_sort_bar, parent, false))
                 else -> NoteHolder(inf.inflate(R.layout.item_note, parent, false))
             }
         }
@@ -1005,6 +1050,11 @@ class MainActivity : AppCompatActivity() {
                 is Row.Header -> (holder as HeaderHolder).text.text = row.text
                 is Row.FolderRow -> bindFolder(holder as FolderHolder, row)
                 is Row.NoteRow -> bindNote(holder as NoteHolder, row)
+                is Row.SortBar -> (holder as SortHolder).button.apply {
+                    text = row.label
+                    contentDescription = getString(R.string.sort_bar_desc, row.label)
+                    setOnClickListener { showSortDialog() }
+                }
             }
         }
 

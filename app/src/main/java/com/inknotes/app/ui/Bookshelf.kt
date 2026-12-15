@@ -33,6 +33,7 @@ import com.inknotes.app.R
 import com.inknotes.app.model.Folder
 import com.inknotes.app.model.NoteSummary
 import com.inknotes.app.model.Shelf
+import com.inknotes.app.model.SortOrder
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -54,6 +55,8 @@ interface ShelfActions {
     fun newNotebook()
     fun newNote()
     fun toggleSection(section: Shelf.Section)
+    /** Choose how [section] is ordered (the tag under its nameplate). */
+    fun sortSection(section: Shelf.Section, order: SortOrder, anchor: View)
 }
 
 // ====================================================================== materials
@@ -441,7 +444,15 @@ class ShelfRowView(context: Context, private val actions: ShelfActions, private 
 class ShelfHeaderView(context: Context) : CabinetRow(context) {
     private var title = ""
     private var detail = ""
+    private var sortLabel = ""
     private var top = false
+    /** Where the sort tag was last drawn (it lights up while pressed). */
+    private val tag = RectF()
+    private val tagPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+        textSize = 12f * d
+        color = 0xFFF3E5C4.toInt()
+    }
     private val crown = 16f * d
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -458,17 +469,28 @@ class ShelfHeaderView(context: Context) : CabinetRow(context) {
         textAlign = Paint.Align.CENTER
     }
 
-    fun bind(title: String, detail: String, top: Boolean) {
+    /**
+     * [detail] is how many books there are; [sortLabel] their order, shown on a brass-edged
+     * tag; [onSort] runs when the header is tapped.
+     */
+    fun bind(title: String, detail: String, sortLabel: String, top: Boolean, sortHint: String, onSort: (View) -> Unit) {
         this.title = title.uppercase()
         this.detail = detail
+        this.sortLabel = sortLabel
         this.top = top
-        contentDescription = "$title, $detail"
+        contentDescription = "$title, $detail, $sortLabel. $sortHint"
+        setOnClickListener { onSort(this) }
         requestLayout()
         invalidate()
     }
 
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val h = (if (top) crown else 0f) + 70f * d
+        val h = (if (top) crown else 0f) + 78f * d
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), h.toInt())
     }
 
@@ -519,8 +541,62 @@ class ShelfHeaderView(context: Context) : CabinetRow(context) {
         c.drawText(title, w / 2f, ty + 0.8f * d, titlePaint)
         titlePaint.color = ShelfArt.ENGRAVE
         c.drawText(title, w / 2f, ty, titlePaint)
-        c.drawText(detail, w / 2f, plate.bottom + 18f * d, detailPaint)
+        drawCaption(c, w, plate.bottom + 8f * d)
         drawPosts(c)
+    }
+
+    /** "9 notebooks" and, beside it, the sort tag: a leather tab edged in brass. */
+    private fun drawCaption(c: Canvas, w: Float, top: Float) {
+        val iconW = 12f * d
+        val padX = 10f * d
+        val gap = 10f * d
+        val avail = w - 2 * postW - 24f * d
+        tagPaint.textSize = 12f * d
+        detailPaint.textAlign = Paint.Align.LEFT
+        fun total() = detailPaint.measureText(detail) + gap + padX * 2 + iconW + 5f * d + tagPaint.measureText(sortLabel)
+        // Narrow screens: smaller letters rather than a clipped tag.
+        while (total() > avail && tagPaint.textSize > 9.5f * d) {
+            tagPaint.textSize -= 0.5f * d
+            detailPaint.textSize = tagPaint.textSize
+        }
+        val tagW = padX * 2 + iconW + 5f * d + tagPaint.measureText(sortLabel)
+        var x = w / 2f - total() / 2f
+        val tagH = 24f * d
+        tag.set(0f, top, 0f, top + tagH)
+        val baseline = tag.centerY() - (detailPaint.descent() + detailPaint.ascent()) / 2f
+        c.drawText(detail, x, baseline, detailPaint)
+        x += detailPaint.measureText(detail) + gap
+        tag.left = x
+        tag.right = x + tagW
+        val r = tagH / 2f
+        // Leather under the tag, brighter while pressed.
+        paint.color = if (isPressed) 0x55FFE7A8 else 0x66000000
+        c.drawRoundRect(tag, r, r, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 1f * d
+        paint.shader = LinearGradient(0f, tag.top, 0f, tag.bottom, ShelfArt.BRASS_LIGHT, ShelfArt.BRASS_DARK, Shader.TileMode.CLAMP)
+        c.drawRoundRect(RectF(tag).apply { inset(0.5f * d, 0.5f * d) }, r, r, paint)
+        paint.shader = null
+        // Sort mark: an arrow up and an arrow down, in brass.
+        paint.strokeWidth = 1.4f * d
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = ShelfArt.BRASS_LIGHT
+        val ix = tag.left + padX
+        val iy = tag.centerY()
+        val ah = 5.5f * d
+        val ax1 = ix + iconW * 0.28f
+        val ax2 = ix + iconW * 0.72f
+        c.drawLine(ax1, iy - ah, ax1, iy + ah, paint)
+        c.drawLine(ax1, iy - ah, ax1 - 2.6f * d, iy - ah + 2.8f * d, paint)
+        c.drawLine(ax1, iy - ah, ax1 + 2.6f * d, iy - ah + 2.8f * d, paint)
+        c.drawLine(ax2, iy - ah, ax2, iy + ah, paint)
+        c.drawLine(ax2, iy + ah, ax2 - 2.6f * d, iy + ah - 2.8f * d, paint)
+        c.drawLine(ax2, iy + ah, ax2 + 2.6f * d, iy + ah - 2.8f * d, paint)
+        paint.style = Paint.Style.FILL
+        val lb = tag.centerY() - (tagPaint.descent() + tagPaint.ascent()) / 2f
+        c.drawText(sortLabel, ix + iconW + 5f * d, lb, tagPaint)
+        detailPaint.textAlign = Paint.Align.CENTER
+        detailPaint.textSize = 12f * d
     }
 }
 
@@ -1009,9 +1085,9 @@ class ShelfAdapter(
                     if (row.section == Shelf.Section.NOTEBOOKS) R.plurals.shelf_notebook_count else R.plurals.note_count,
                     row.count, row.count,
                 )
-                // "A–Z" only means something once there are two books to put in order.
-                val detail = if (row.count < 2) count else ctx.getString(R.string.shelf_detail, count)
-                (holder.itemView as ShelfHeaderView).bind(title, detail, row.top)
+                (holder.itemView as ShelfHeaderView).bind(
+                    title, count, sortLabel(ctx, row.order), row.top, ctx.getString(R.string.sort_hint),
+                ) { anchor -> actions.sortSection(row.section, row.order, anchor) }
             }
             is Shelf.Row.Books -> (holder.itemView as ShelfRowView).bindBooks(row.items, columns(), row.last)
             is Shelf.Row.Empty -> (holder.itemView as ShelfRowView).bindEmpty(row.section)
@@ -1028,9 +1104,213 @@ class ShelfAdapter(
     }
 
     companion object {
+        /** "Title: A–Z", "Modified: newest first" and so on. */
+        fun sortLabel(ctx: Context, order: SortOrder): String = ctx.getString(
+            when (order) {
+                SortOrder.NAME_AZ -> R.string.sort_label_name_az
+                SortOrder.NAME_ZA -> R.string.sort_label_name_za
+                SortOrder.MODIFIED_NEWEST -> R.string.sort_label_modified_newest
+                SortOrder.MODIFIED_OLDEST -> R.string.sort_label_modified_oldest
+                SortOrder.CREATED_NEWEST -> R.string.sort_label_created_newest
+                SortOrder.CREATED_OLDEST -> R.string.sort_label_created_oldest
+            },
+        )
+
         private val DIFF = object : DiffUtil.ItemCallback<Shelf.Row>() {
             override fun areItemsTheSame(a: Shelf.Row, b: Shelf.Row) = a.key == b.key
             override fun areContentsTheSame(a: Shelf.Row, b: Shelf.Row) = a == b
+        }
+    }
+}
+
+// ====================================================================== sort panel
+
+/**
+ * The card-catalogue drawer that picks a section's order: an oak panel edged in brass, a
+ * nameplate, and for each way of ordering (title, last modified, date created) a pair of
+ * brass plates for the two directions. The chosen plate is polished brass; the others are
+ * outlined, like the tag that opened the panel.
+ */
+object ShelfSortPanel {
+
+    private data class Choice(val label: Int, val first: Pair<Int, SortOrder>, val second: Pair<Int, SortOrder>)
+
+    private val CHOICES = listOf(
+        Choice(R.string.sort_by_title, R.string.sort_a_z to SortOrder.NAME_AZ, R.string.sort_z_a to SortOrder.NAME_ZA),
+        Choice(R.string.sort_by_modified, R.string.sort_newest to SortOrder.MODIFIED_NEWEST, R.string.sort_oldest to SortOrder.MODIFIED_OLDEST),
+        Choice(R.string.sort_by_created, R.string.sort_newest to SortOrder.CREATED_NEWEST, R.string.sort_oldest to SortOrder.CREATED_OLDEST),
+    )
+
+    /** Show the panel under [anchor]; [onPick] gets the new order. */
+    fun show(anchor: View, title: String, current: SortOrder, footnote: String?, onPick: (SortOrder) -> Unit) {
+        val ctx = anchor.context
+        val d = ctx.resources.displayMetrics.density
+        val panel = PanelView(ctx)
+        val column = android.widget.LinearLayout(ctx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val p = (18 * d).toInt()
+            setPadding(p, (14 * d).toInt(), p, (16 * d).toInt())
+        }
+        panel.addView(column)
+        column.addView(PlateView(ctx, title.uppercase()), android.widget.LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, (34 * d).toInt(),
+        ).apply { bottomMargin = (10 * d).toInt() })
+
+        val popup = android.widget.PopupWindow(panel, (312 * d).toInt().coerceAtMost(anchor.rootView.width - (24 * d).toInt()),
+            ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        for (choice in CHOICES) {
+            val row = android.widget.LinearLayout(ctx).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(TextView(ctx).apply {
+                setText(choice.label)
+                setTextColor(0xFFF3E5C4.toInt())
+                textSize = 14f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            }, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            for ((i, opt) in listOf(choice.first, choice.second).withIndex()) {
+                val (label, order) = opt
+                row.addView(brassButton(ctx, ctx.getString(label), selected = order == current) {
+                    popup.dismiss()
+                    if (order != current) onPick(order)
+                }, android.widget.LinearLayout.LayoutParams(
+                    (82 * d).toInt(), (34 * d).toInt(),
+                ).apply { if (i == 1) marginStart = (8 * d).toInt() })
+            }
+            column.addView(row, android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (8 * d).toInt() })
+        }
+        if (footnote != null) {
+            column.addView(TextView(ctx).apply {
+                text = footnote
+                setTextColor(0xB3EFE2C8.toInt())
+                textSize = 11.5f
+                typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+                gravity = Gravity.CENTER
+            }, android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (12 * d).toInt() })
+        }
+        popup.elevation = 16 * d
+        popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        popup.isOutsideTouchable = true
+        val xoff = (anchor.width - popup.width) / 2
+        popup.showAsDropDown(anchor, xoff, -(8 * d).toInt())
+    }
+
+    /** A brass plate: polished when [selected], otherwise an outline on the dark oak. */
+    private fun brassButton(ctx: Context, label: String, selected: Boolean, onClick: () -> Unit): View {
+        val d = ctx.resources.displayMetrics.density
+        val shape = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 6f * d
+            if (selected) {
+                orientation = android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM
+                colors = intArrayOf(ShelfArt.BRASS_LIGHT, ShelfArt.BRASS, ShelfArt.BRASS_DARK)
+                setStroke((1 * d).toInt(), 0x99FFF1C4.toInt())
+            } else {
+                setColor(0x40000000)
+                setStroke((1 * d).toInt(), ShelfArt.BRASS)
+            }
+        }
+        return TextView(ctx).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = 12.5f
+            maxLines = 1
+            typeface = Typeface.create(Typeface.SERIF, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(if (selected) ShelfArt.ENGRAVE else 0xFFF3E5C4.toInt())
+            if (selected) setShadowLayer(0.01f, 0f, 0.8f * d, 0x66FFFFFF)
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x40FFFFFF), shape, null,
+            )
+            isSelected = selected
+            contentDescription = label
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** The oak panel: grain, a bevelled edge and a thin brass inlay. */
+    private class PanelView(context: Context) : FrameLayout(context) {
+        private val d = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+
+        init {
+            setWillNotDraw(false)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) =
+                    outline.setRoundRect(0, 0, view.width, view.height, 10f * d)
+            }
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            r.set(0f, 0f, w, h)
+            paint.shader = ShelfArt.wall(d)
+            c.drawRoundRect(r, 10f * d, 10f * d, paint)
+            paint.shader = LinearGradient(0f, 0f, 0f, h, 0x22FFFFFF, 0x55000000, Shader.TileMode.CLAMP)
+            c.drawRoundRect(r, 10f * d, 10f * d, paint)
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            // Bevel: light on top, dark below.
+            paint.strokeWidth = 3f * d
+            paint.shader = LinearGradient(0f, 0f, 0f, h, 0x66FFE2B0, 0x99000000.toInt(), Shader.TileMode.CLAMP)
+            r.inset(1.5f * d, 1.5f * d)
+            c.drawRoundRect(r, 9f * d, 9f * d, paint)
+            // Brass inlay.
+            paint.strokeWidth = 1f * d
+            paint.shader = LinearGradient(0f, 0f, 0f, h, ShelfArt.BRASS_LIGHT, ShelfArt.BRASS_DARK, Shader.TileMode.CLAMP)
+            r.inset(5f * d, 5f * d)
+            c.drawRoundRect(r, 6f * d, 6f * d, paint)
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+        }
+    }
+
+    /** An engraved brass nameplate with two screws, like the shelf's section plates. */
+    private class PlateView(context: Context, private val text: String) : View(context) {
+        private val d = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textSize = 12.5f * d
+            letterSpacing = 0.16f
+            textAlign = Paint.Align.CENTER
+        }
+
+        init {
+            contentDescription = text
+        }
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            while (textPaint.measureText(text) > w - 40f * d && textPaint.textSize > 9f * d) textPaint.textSize -= 0.5f * d
+            val plateW = min(w, textPaint.measureText(text) + 48f * d)
+            val plate = RectF(w / 2f - plateW / 2f, 2f * d, w / 2f + plateW / 2f, h - 4f * d)
+            paint.color = 0x66000000
+            c.drawRoundRect(RectF(plate).apply { offset(1.5f * d, 2.5f * d) }, 4f * d, 4f * d, paint)
+            paint.shader = LinearGradient(
+                0f, plate.top, 0f, plate.bottom,
+                intArrayOf(ShelfArt.BRASS_LIGHT, ShelfArt.BRASS, ShelfArt.BRASS_DARK), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP,
+            )
+            c.drawRoundRect(plate, 4f * d, 4f * d, paint)
+            paint.shader = null
+            for (sx in listOf(plate.left + 8f * d, plate.right - 8f * d)) {
+                paint.color = ShelfArt.BRASS_DARK
+                c.drawCircle(sx, plate.centerY(), 2.2f * d, paint)
+                paint.color = 0x99FFFFFF.toInt()
+                c.drawCircle(sx - 0.6f * d, plate.centerY() - 0.6f * d, 0.8f * d, paint)
+            }
+            val ty = plate.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+            textPaint.color = 0x66FFFFFF
+            c.drawText(text, w / 2f, ty + 0.8f * d, textPaint)
+            textPaint.color = ShelfArt.ENGRAVE
+            c.drawText(text, w / 2f, ty, textPaint)
         }
     }
 }

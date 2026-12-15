@@ -1147,21 +1147,30 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun pinnedObjects(d: NoteDocument): List<PageObject> =
         d.stack(pinned = true).filter { it.id != renderer.hiddenTextId }
 
-    /** Screen centre of an object's pin badge, or null when it is too small to show one. */
+    /**
+     * Screen centre of an object's pin badge. Every pinned object gets one, since the badge is
+     * the only way back to editing it: a line or arrow (whose box is just a thin strip) or a
+     * small shape gets it just outside, so it never goes missing.
+     */
     private fun badgeScreen(o: PageObject): FloatArray? {
         val w = objW(o)
         val h = objH(o)
-        return when (o) {
-            is BoxObject -> {
+        val off = (badgeRadius + 4f * density) / scale
+        return when {
+            // Just past the line's end, on the line.
+            o is ShapeItem && o.kind.isLine -> localToScreen(o, w + off, h / 2f, FloatArray(2))
+            o is BoxObject -> {
                 // Inside the top-right of the visible part (a cropped picture's crop).
                 val cb = visibleBounds(o)
-                if ((cb[2] - cb[0]) * w * scale < badgeRadius * 4 || (cb[3] - cb[1]) * h * scale < badgeRadius * 4) return null
+                if ((cb[2] - cb[0]) * w * scale < badgeRadius * 4 || (cb[3] - cb[1]) * h * scale < badgeRadius * 4) {
+                    // Too small to hold it: just outside the top-right corner.
+                    return localToScreen(o, cb[2] * w + off, cb[1] * h, FloatArray(2))
+                }
                 val inset = (badgeRadius + 6f * density) / scale
                 localToScreen(o, cb[2] * w - inset, cb[1] * h + inset, FloatArray(2))
             }
             else -> {
                 // Just outside the top-right corner, so it doesn't cover the text.
-                val off = (badgeRadius + 4f * density) / scale
                 localToScreen(o, w + off, min(h / 2f, off), FloatArray(2))
             }
         }

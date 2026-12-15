@@ -3,6 +3,7 @@ package com.inknotes.app
 import com.inknotes.app.model.Shelf
 import com.inknotes.app.model.Shelf.Row
 import com.inknotes.app.model.Shelf.Section
+import com.inknotes.app.model.SortOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +39,14 @@ class ShelfTest {
             listOf(Row.Header(Section.NOTEBOOKS, 0, true), Row.Empty(Section.NOTEBOOKS), Row.Header(Section.NOTES, 0, false), Row.Empty(Section.NOTES), Row.Base),
             rows,
         )
+    }
+
+    @Test
+    fun headersShowEachSectionsOrder() {
+        val rows = Shelf.rows(listOf(1), listOf(2), 3, orders = mapOf(Section.NOTES to SortOrder.CREATED_OLDEST))
+        val headers = rows.filterIsInstance<Row.Header>().associate { it.section to it.order }
+        assertEquals(SortOrder.NAME_AZ, headers[Section.NOTEBOOKS]) // A–Z until changed
+        assertEquals(SortOrder.CREATED_OLDEST, headers[Section.NOTES])
     }
 
     @Test

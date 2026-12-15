@@ -1,8 +1,8 @@
 package com.inknotes.app.model
 
 /**
- * The home bookshelf: notebooks and loose notes (not in any notebook), each sorted A–Z and
- * packed into shelves of a fixed number of books. Long sections show their first shelves with a
+ * The home bookshelf: notebooks and loose notes (not in any notebook), each in its chosen
+ * order (A–Z to start with) and packed into shelves of a fixed number of books. Long sections show their first shelves with a
  * "show all" row, so the section below is never far away.
  */
 object Shelf {
@@ -12,8 +12,13 @@ object Shelf {
     sealed class Row {
         abstract val key: String
 
-        /** The brass plate naming a section, with how many books it holds. */
-        data class Header(val section: Section, val count: Int, val top: Boolean) : Row() {
+        /** The brass plate naming a section, with how many books it holds and their [order]. */
+        data class Header(
+            val section: Section,
+            val count: Int,
+            val top: Boolean,
+            val order: SortOrder = SortOrder.NAME_AZ,
+        ) : Row() {
             override val key = "h:$section"
         }
 
@@ -46,18 +51,19 @@ object Shelf {
 
     /**
      * Rows for the bookcase. [notebooks] and [notes] must already be in shelf order (see
-     * [sortedByName]); [expanded] lists the sections showing every shelf.
+     * [Sorting]), which [orders] names; [expanded] lists the sections showing every shelf.
      */
     fun rows(
         notebooks: List<Any>,
         notes: List<Any>,
         columns: Int,
         expanded: Set<Section> = emptySet(),
+        orders: Map<Section, SortOrder> = emptyMap(),
     ): List<Row> {
         val cols = columns.coerceAtLeast(1)
         val out = ArrayList<Row>()
         fun section(s: Section, items: List<Any>, top: Boolean) {
-            out += Row.Header(s, items.size, top)
+            out += Row.Header(s, items.size, top, orders[s] ?: SortOrder.NAME_AZ)
             if (items.isEmpty()) {
                 out += Row.Empty(s)
                 return

@@ -232,8 +232,13 @@ FREE_FEATURES = [
              "hardcover books in their cover colours; the lower shelves hold <b>Loose notes</b>, the notes "
              "that are not in any notebook, as paper booklets with a small preview of the first page. A red "
              "ribbon marks a favourite.",
-             "Both parts are sorted A–Z by name. Numbers sort the way you count (<i>Week 2</i> before "
+             "Each part starts sorted A–Z by name. Numbers sort the way you count (<i>Week 2</i> before "
              "<i>Week 10</i>), and capital letters and accents do not change the order.",
+             "To change the order, tap the brass-edged tag under a part’s nameplate (for example "
+             "<i>Title: A–Z</i>). A wooden panel opens with three ways to arrange the books, each in either "
+             "direction: <b>Title</b> (A → Z or Z → A), <b>Last modified</b> (newest or oldest first) and "
+             "<b>Date created</b> (newest or oldest first). The chosen plate shines brass. Notebooks and loose "
+             "notes each keep their own order, and the app remembers it.",
              "Scroll the shelf up and down to see everything. When a part fills more than three shelves it "
              "shows two, with a <b>Show all</b> button below; tap it to unfold the rest and "
              "<b>Show fewer</b> to fold them away again.",
@@ -246,6 +251,10 @@ FREE_FEATURES = [
              "Tap <b>New notebook</b>, give it a name (for example <i>Biology</i>) and choose a cover colour.",
              "Open the notebook and use <b>New section</b> to split it up (for example <i>Week 3</i>). "
              "<b>New note</b> inside a notebook or section puts the note there.",
+             "Inside a notebook or section, the line at the top of the list (for example "
+             "<i>Modified: newest first</i>) shows how its sections and notes are ordered; tap it to choose "
+             "title A–Z or Z–A, last modified or date created, newest or oldest first. The same order is "
+             "used for <b>All notes</b>, <b>Favourites</b> and tag lists.",
              "Long-press a note for <b>Rename</b>, <b>Move to notebook…</b>, <b>Tags…</b>, "
              "<b>Add to favourites</b>, <b>Share or export…</b> and <b>Delete</b>.",
              "In <b>Tags…</b> type tags separated by commas or #, for example <i>exam, chapter 3</i>.",
@@ -259,6 +268,8 @@ FREE_FEATURES = [
              "tags are labels, so a note can carry any number of them.",
              "Deleting a notebook or section never deletes notes: its notes and sections move up one level.",
              "Tags are stored in lower case without duplicates, so <i>Exam</i> and <i>exam</i> are the same tag.",
+             "A notebook counts as modified when any note in it, or in one of its sections, changes; an empty "
+             "notebook counts from the day it was made. Equal dates fall back to A–Z.",
          ]),
     dict(num="A2", title="Search everything, including handwriting", group="free",
          where="The <b>Search</b> (magnifier) button on the home screen.",
@@ -450,6 +461,9 @@ FREE_FEATURES = [
              "For handwriting, lasso it and choose <b>Smart → Tidy handwriting</b>. Each line is straightened "
              "onto a level baseline and word spacing is evened out, without changing your letters.",
              "Undo reverses any of these in one step.",
+             "Snapped shapes are pinned to the page so you can write over them. To move, resize, restyle or "
+             "delete one, tap its small round <b>pin badge</b> to unpin it: inside the top-right corner of a "
+             "large shape, just outside a small one, and just past the end of a line or arrow.",
          ],
          how_it_works=[
              "Shape recognition compares the stroke with ideal lines, polygons and ellipses and only replaces "
