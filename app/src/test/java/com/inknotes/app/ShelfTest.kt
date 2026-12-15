@@ -61,7 +61,9 @@ class ShelfTest {
     fun columnsFitTheWidth() {
         assertEquals(3, Shelf.columns(1080, 3f)) // 360dp phone
         assertEquals(3, Shelf.columns(1233, 3f)) // 411dp phone
-        assertEquals(7, Shelf.columns(1600, 2f)) // 800dp tablet
+        assertEquals(5, Shelf.columns(1600, 2f)) // 800dp tablet: larger books
+        assertEquals(4, Shelf.columns(1200, 2f)) // 600dp tablet
+        assertEquals(9, Shelf.columns(2560, 2f)) // 1280dp tablet, landscape
         assertEquals(2, Shelf.columns(300, 3f)) // never fewer than two
     }
 }

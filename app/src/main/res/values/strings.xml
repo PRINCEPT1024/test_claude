@@ -199,8 +199,8 @@
         <item quantity="one">%d notebook</item>
         <item quantity="other">%d notebooks</item>
     </plurals>
-    <string name="shelf_show_all">Show all %d ▾</string>
-    <string name="shelf_show_fewer">Show fewer ▴</string>
+    <string name="shelf_show_all">Show all %d</string>
+    <string name="shelf_show_fewer">Show fewer</string>
     <string name="shelf_no_notebooks">No notebooks yet. Tap to make one.</string>
     <string name="shelf_no_notes">No loose notes. Tap to write one.</string>
     <string name="shelf_empty_notebooks">No notebooks on this shelf yet</string>

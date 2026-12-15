@@ -545,8 +545,43 @@ class ShelfMoreView(context: Context) : CabinetRow(context) {
         )
     }
 
+    /** A drawn chevron (fonts render ▾ inconsistently), pointing down to unfold and up to fold. */
+    private val chevron = object : android.graphics.drawable.Drawable() {
+        var up = false
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f * d
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = 0xFFF3E5C4.toInt()
+        }
+        override fun draw(c: Canvas) {
+            val b = bounds
+            val cx = b.exactCenterX(); val cy = b.exactCenterY()
+            val hw = b.width() * 0.32f; val hh = b.height() * 0.18f
+            val dir = if (up) -1 else 1
+            val path = android.graphics.Path().apply {
+                moveTo(cx - hw, cy - hh * dir); lineTo(cx, cy + hh * dir); lineTo(cx + hw, cy - hh * dir)
+            }
+            c.drawPath(path, p)
+        }
+        override fun setAlpha(alpha: Int) { p.alpha = alpha }
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) { p.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        override fun getIntrinsicWidth() = (16 * d).toInt()
+        override fun getIntrinsicHeight() = (16 * d).toInt()
+    }
+
     init {
         addView(button, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, chevron, null)
+        button.compoundDrawablePadding = (6 * d).toInt()
+    }
+
+    fun setExpanded(expanded: Boolean) {
+        chevron.up = expanded
+        chevron.invalidateSelf()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -758,7 +793,7 @@ class BookView(context: Context) : View(context) {
         val labelR = cover.right - 11f * d
         val labelW = (labelR - labelL).coerceAtLeast(20f * d)
         val title = b.folder.name.ifBlank { context.getString(R.string.untitled_notebook) }
-        val layout = titleLayout(title, labelW - 8f * d, serif = true, maxLines = 3, maxSp = 14f, minSp = 9.5f, color = ShelfArt.INK, centre = true)
+        val layout = titleLayout(title, labelW - 8f * d, serif = true, maxLines = 3, maxSp = 14f, minSp = 8f, color = ShelfArt.INK, centre = true)
         val labelH = max(layout.height + 14f * d, cover.height() * 0.22f)
         val labelT = cover.top + cover.height() * 0.2f
         val label = RectF(labelL, labelT, labelR, labelT + labelH)
@@ -909,18 +944,24 @@ class BookView(context: Context) : View(context) {
         titleLayout?.let { if (key == layoutKey) return it }
         titlePaint.typeface = if (serif) Typeface.create(Typeface.SERIF, Typeface.BOLD) else Typeface.create("sans-serif-medium", Typeface.NORMAL)
         titlePaint.color = color
+        val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
         var sp = maxSp
         var layout: StaticLayout
         while (true) {
             titlePaint.textSize = sp * d
+            val smallest = sp <= minSp
+            // Words are never split across lines unless even the smallest size can't hold one;
+            // then it is hyphenated like a printed spine label.
+            val wordsFit = words.all { titlePaint.measureText(it) <= w }
             layout = StaticLayout.Builder.obtain(text, 0, text.length, titlePaint, w)
                 .setAlignment(if (centre) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
                 .setMaxLines(maxLines)
                 .setEllipsize(TextUtils.TruncateAt.END)
+                .setHyphenationFrequency(if (smallest) Layout.HYPHENATION_FREQUENCY_FULL else Layout.HYPHENATION_FREQUENCY_NONE)
                 .build()
-            val fits = layout.lineCount <= maxLines && (0 until layout.lineCount).none { layout.getEllipsisCount(it) > 0 }
-            if (fits || sp <= minSp) break
+            val fits = wordsFit && layout.lineCount <= maxLines && (0 until layout.lineCount).none { layout.getEllipsisCount(it) > 0 }
+            if (fits || smallest) break
             sp -= 0.5f
         }
         titleLayout = layout
@@ -968,12 +1009,16 @@ class ShelfAdapter(
                     if (row.section == Shelf.Section.NOTEBOOKS) R.plurals.shelf_notebook_count else R.plurals.note_count,
                     row.count, row.count,
                 )
-                (holder.itemView as ShelfHeaderView).bind(title, ctx.getString(R.string.shelf_detail, count), row.top)
+                // "A–Z" only means something once there are two books to put in order.
+                val detail = if (row.count < 2) count else ctx.getString(R.string.shelf_detail, count)
+                (holder.itemView as ShelfHeaderView).bind(title, detail, row.top)
             }
             is Shelf.Row.Books -> (holder.itemView as ShelfRowView).bindBooks(row.items, columns(), row.last)
             is Shelf.Row.Empty -> (holder.itemView as ShelfRowView).bindEmpty(row.section)
             is Shelf.Row.More -> {
-                val b = (holder.itemView as ShelfMoreView).button
+                val more = holder.itemView as ShelfMoreView
+                more.setExpanded(row.expanded)
+                val b = more.button
                 b.text = if (row.expanded) ctx.getString(R.string.shelf_show_fewer)
                 else ctx.getString(R.string.shelf_show_all, row.total)
                 b.setOnClickListener { actions.toggleSection(row.section) }

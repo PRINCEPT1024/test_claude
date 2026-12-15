@@ -80,7 +80,9 @@ object Shelf {
     /** Books that fit across a shelf [widthPx] wide (at least 2). */
     fun columns(widthPx: Int, density: Float): Int {
         val inner = widthPx - 2 * (POST_DP + SIDE_DP) * density
-        val per = (MIN_BOOK_DP + GAP_DP) * density
+        // On a tablet, fewer but larger books read better than a long row of small ones.
+        val minBook = if (widthPx / density >= TABLET_DP) MIN_TABLET_BOOK_DP else MIN_BOOK_DP
+        val per = (minBook + GAP_DP) * density
         return ((inner + GAP_DP * density) / per).toInt().coerceAtLeast(2)
     }
 
@@ -89,6 +91,8 @@ object Shelf {
     const val SIDE_DP = 14f
     const val GAP_DP = 14f
     const val MIN_BOOK_DP = 84f
+    const val MIN_TABLET_BOOK_DP = 120f
+    const val TABLET_DP = 600f
 
     /** [items] in shelf order by [name]: A–Z ignoring case and accents, numbers in order. */
     fun <T> sortedByName(items: List<T>, name: (T) -> String): List<T> =
