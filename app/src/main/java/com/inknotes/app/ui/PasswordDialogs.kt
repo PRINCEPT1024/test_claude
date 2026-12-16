@@ -10,12 +10,17 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.inknotes.app.R
+import com.inknotes.app.data.Keys
+import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.Lock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Asking for passwords: choosing a new one, and checking one. */
+/**
+ * Asking for passwords: choosing a new one, and checking one. A right password also unlocks
+ * its encryption key ([Keys]) for this visit, and lets waiting encryption work finish.
+ */
 object PasswordDialogs {
 
     private fun field(a: AppCompatActivity, hint: Int): Pair<TextInputLayout, TextInputEditText> {
@@ -72,9 +77,10 @@ object PasswordDialogs {
                     else -> {
                         it.isEnabled = false
                         a.lifecycleScope.launch {
-                            val lock = withContext(Dispatchers.Default) { Lock.create(p1) }
+                            val opened = withContext(Dispatchers.Default) { Lock.createOpened(p1) }
+                            Keys.putLock(opened.lock.keyId, opened.key)
                             dialog.dismiss()
-                            onLock(lock)
+                            onLock(opened.lock)
                         }
                     }
                 }
@@ -103,10 +109,11 @@ object PasswordDialogs {
                 val typed = e.text?.toString().orEmpty()
                 button.isEnabled = false
                 a.lifecycleScope.launch {
-                    val right = withContext(Dispatchers.Default) { lock.matches(typed) }
+                    val opened = withContext(Dispatchers.Default) { lock.open(typed) }
                     button.isEnabled = true
-                    if (right) {
+                    if (opened != null) {
                         ok = true
+                        unlocked(a, opened)
                         dialog.dismiss()
                         onOk()
                     } else {
@@ -118,6 +125,21 @@ object PasswordDialogs {
         }
         dialog.show()
         e.requestFocus()
+    }
+
+    /**
+     * Keep [opened]'s key for this visit. A lock from before encryption has just been given its
+     * key: save it in the library. Then finish any encryption that was waiting for this key.
+     */
+    private fun unlocked(a: AppCompatActivity, opened: Lock.Opened) {
+        Keys.putLock(opened.lock.keyId, opened.key)
+        val repo = NoteRepository.get(a)
+        repo.appScope.launch {
+            runCatching {
+                if (opened.upgraded) repo.updateLibrary { it.replaceLock(opened.lock) }
+                repo.secureAll()
+            }
+        }
     }
 
     /**

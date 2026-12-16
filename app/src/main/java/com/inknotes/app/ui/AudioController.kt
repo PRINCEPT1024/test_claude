@@ -220,10 +220,12 @@ class AudioController(
         if (isRecording) return
         if (playing?.id != rec.id) {
             releasePlayer()
-            val file = repo.audioFile(d.id, rec.fileName)
             val mp = MediaPlayer()
             try {
-                mp.setDataSource(file.absolutePath)
+                // Through a file descriptor: an encrypted recording is decrypted to a copy that is
+                // deleted as soon as it is open.
+                val fd = repo.openAudio(d.id, rec.fileName) ?: throw java.io.IOException("missing")
+                fd.use { mp.setDataSource(it.fileDescriptor) }
                 mp.prepare()
             } catch (e: Exception) {
                 mp.release()
@@ -446,9 +448,12 @@ class AudioController(
             try {
                 for ((i, r) in recs.withIndex()) {
                     label.text = activity.getString(R.string.transcribing_n, i + 1, recs.size)
-                    val file = repo.audioFile(d.id, r.fileName)
-                    val parts = Transcriber.transcribe(activity, file, r.durationMs, java.util.Locale.getDefault()) { p ->
-                        progress.setProgressCompat(((i + p) / recs.size * 1000).toInt(), true)
+                    val plain = withContext(repo.dispatcher) { repo.plainFile(d.id, repo.audioFile(d.id, r.fileName)) }
+                        ?: throw Transcriber.TranscribeException(Transcriber.Reason.FAILED)
+                    val parts = plain.use {
+                        Transcriber.transcribe(activity, it.file, r.durationMs, java.util.Locale.getDefault()) { p ->
+                            progress.setProgressCompat(((i + p) / recs.size * 1000).toInt(), true)
+                        }
                     }
                     val updated = r.copy(transcript = parts)
                     replace(r, updated)

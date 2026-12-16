@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
+import kotlinx.coroutines.launch
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -109,6 +110,12 @@ class RecordingService : Service() {
         if (active != null) {
             if (!ok) active.file.delete()
             _finished.value = Finished(active.noteId, active.recordingId, active.elapsedMs, ok)
+            // A recording in a protected note is written in the clear while recording; seal it now
+            // (or, if its key is locked by then, the next time the note is opened).
+            if (ok) {
+                val repo = com.inknotes.app.data.NoteRepository.get(this)
+                repo.appScope.launch { runCatching { repo.secure(active.noteId) } }
+            }
         }
         _state.value = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

@@ -528,6 +528,15 @@
     <string name="protect">Protect with password…</string>
     <string name="unprotect">Remove password</string>
     <string name="unprotected">Password removed</string>
+    <string name="change_password">Change password…</string>
+    <string name="change_password_title">Change password</string>
+    <string name="password_current_for">Enter the current password for “%s”.</string>
+    <string name="password_changed">Password changed</string>
+    <string name="hidden_password_change">Change hidden shelf password…</string>
+    <string name="hidden_password_current">Enter the hidden shelf’s current password.</string>
+    <string name="hidden_password_new">New hidden shelf password</string>
+    <string name="note_cant_open">This note can’t be opened: it is encrypted and its password wasn’t given.</string>
+    <string name="note_old_password">This note is still locked with an earlier password. Enter that password to open it.</string>
     <string name="protect_title">Password for “%s”</string>
     <string name="protect_warning">It will be needed to open, share, edit or delete it. Choose one you will remember: a forgotten password cannot be recovered or reset.</string>
     <string name="hide">Move to hidden shelf</string>

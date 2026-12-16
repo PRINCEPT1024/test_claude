@@ -564,11 +564,13 @@ FREE_FEATURES = [
          ],
          good="If the button says speech typing isn’t available, install or enable the Google app / Speech "
               "Services, or use the microphone key on your keyboard (Gboard) instead."),
-    dict(num="A14", title="Privacy: passwords, the hidden shelf and safe deleting", group="free",
+    dict(num="A14", title="Privacy: passwords, encryption, the hidden shelf and safe deleting", group="free",
          where="Long-press a book → <b>Protect with password…</b> / <b>Move to hidden shelf</b>. "
                "Home ⋮ → <b>Hidden shelf</b>",
          what="Keep private notebooks and notes behind a password of their own, and keep some of them off "
-              "the bookshelf entirely, on a hidden shelf that only opens with its password.",
+              "the bookshelf entirely, on a hidden shelf that only opens with its password. Everything "
+              "protected this way is stored encrypted, so it can’t be read without the password even "
+              "outside the app.",
          how_to=[
              "<b>Protect a notebook or note:</b> long-press it → <b>Protect with password…</b>, type a "
              "password (at least 4 characters) twice and tap <b>Set password</b>. Each notebook or note has "
@@ -577,29 +579,50 @@ FREE_FEATURES = [
              "it stays open while you use the app and locks again when the app has been in the background "
              "for more than a minute.",
              "A protected notebook also guards everything inside it, including its sections and notes.",
-             "To remove a password: long-press → <b>Remove password</b> (asks for it first).",
+             "To remove a password: long-press → <b>Remove password</b> (asks for it first). The note or "
+             "notebook is stored unencrypted again.",
+             "To change a password: long-press → <b>Change password…</b>, enter the current password, then "
+             "the new one twice.",
              "<b>Hidden shelf:</b> long-press a notebook or loose note → <b>Move to hidden shelf</b>. The "
              "first time, choose the hidden shelf’s password. Hidden items disappear from the bookshelf, "
              "the lists, search, Today and Ask my notes.",
              "To see them: Home ⋮ → <b>Hidden shelf</b> and enter its password. The shelf looks the same, "
              "with <i>Hidden notebooks</i> and <i>Hidden notes</i>. Long-press an item → <b>Return to the "
              "bookshelf</b> to bring it back. The back arrow or the house button leaves the hidden shelf.",
+             "Moving something to the hidden shelf asks for the shelf’s password (once per visit), because "
+             "hidden notes are encrypted with it.",
+             "<b>Change the hidden shelf’s password:</b> open the hidden shelf, then ⋮ → <b>Change hidden "
+             "shelf password…</b>. Enter the current password, then the new one twice.",
              "<b>Deleting:</b> every delete in the app asks for confirmation in a pop-up: notes, notebooks, "
              "sections, recordings, flashcards, and on the page the × on a picture, shape or text box, the "
              "lasso’s delete and the keyboard’s Delete key. A protected notebook or note always asks for its "
              "password before the confirmation, even if it is already open.",
          ],
          how_it_works=[
-             "Passwords are never stored. The app keeps a salted PBKDF2-SHA256 fingerprint of each one and "
-             "checks what you type against it.",
-             "This is a lock inside the app, not encryption: the files themselves are stored as usual, and "
-             "they are included in backups. Anyone with full access to the phone’s storage or to a backup "
-             "file could read them.",
+             "<b>Encryption.</b> Each protected note gets its own random key, and all its files (the page "
+             "content, pictures, the imported PDF, recordings, its thumbnail and its flashcards) are "
+             "encrypted with AES-256-GCM, which also detects any tampering. A note inside a protected "
+             "notebook uses the notebook’s password; one with its own password uses that; a hidden note "
+             "uses the hidden shelf’s password.",
+             "The note’s key is itself locked with a key made from the password (PBKDF2-SHA256, 60,000 "
+             "rounds, random salt), so it can only be unlocked by typing the password. Passwords are never "
+             "stored, only a fingerprint to check them.",
+             "Changing a password only re-locks each note’s small key, so it is quick; the files themselves "
+             "aren’t rewritten. Removing the password decrypts the files.",
+             "Backups (and Android’s own backup) contain the encrypted files, so a backup file can’t be read "
+             "without the password either. Restored notes open with the password they had when the backup "
+             "was made.",
+             "Titles, dates and author names are not encrypted, so the shelf can show them; nothing else is.",
+             "While a protected note is open, a decrypted copy of its PDF or a recording exists only as long "
+             "as it takes to open it; a recording is stored in the clear while it is being made and is "
+             "encrypted as soon as it stops.",
+             "Notes protected before this version are encrypted the first time their password is entered.",
              "Protected and hidden pages are kept out of Android’s recent-apps preview and screenshots, and "
              "out of AI features and the Today queue.",
              "Search finds a protected note by its title only, never by its contents.",
          ],
-         good="A forgotten password cannot be recovered or reset, for a book or for the hidden shelf. Choose "
+         good="A forgotten password cannot be recovered or reset, for a book or for the hidden shelf, and "
+              "because the notes are encrypted, nobody (including the app) can open them without it. Choose "
               "ones you will remember."),
 ]
 
@@ -778,7 +801,7 @@ def build(path):
         ("A11", "Focus mode and Pomodoro", "Note → timer; Home → Today", "No"),
         ("A12", "Today review queue", "Home → Today", "No"),
         ("A13", "Dictation (speech to text)", "Text bar → microphone", "Phone-dependent"),
-        ("A14", "Passwords and hidden shelf", "Long-press a book; Home ⋮", "No"),
+        ("A14", "Passwords, encryption, hidden shelf", "Long-press a book; Home ⋮", "No"),
     ]
     overview_key = [
         ("B1", "Cornell cues and summary", "Note → Study", "Yes"),
@@ -913,6 +936,9 @@ def build(path):
                      ["Speech typing isn’t available on this phone",
                       "Install or enable the Google app / Speech Services, or use your keyboard’s microphone key."],
                      ["Wrong password", "Passwords are case-sensitive. A forgotten password can’t be reset."],
+                     ["Note asks for an earlier password",
+                      "It was encrypted with a password it had before (for example, restored from an old "
+                      "backup). Enter that password once; it then moves to the current one."],
                      ["A notebook asks for a password again",
                       "Unlocks are forgotten after a minute in the background, so the password is asked again."]],
                     [70 * mm, cw - 70 * mm], accent=FREE)]

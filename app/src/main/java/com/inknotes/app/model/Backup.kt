@@ -128,8 +128,11 @@ object BackupArchive {
         JSONObject(File(dir, "meta.json").readText()).getLong("updatedAt")
     }.getOrNull()
 
-    private fun isValidNote(note: File, id: String): Boolean =
-        runCatching { NoteSerializer.fromJson(note.readText()).id == id }.getOrDefault(false)
+    /** A readable note, or an encrypted one (it can't be read without its password, but has its key file). */
+    private fun isValidNote(note: File, id: String): Boolean {
+        if (Crypto.isSealed(note)) return File(note.parentFile, "key.json").isFile
+        return runCatching { NoteSerializer.fromJson(note.readText()).id == id }.getOrDefault(false)
+    }
 
     private fun moveDir(from: File, to: File) {
         if (!from.renameTo(to)) {

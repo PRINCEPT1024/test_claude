@@ -19,9 +19,14 @@ object Vault {
     fun isUnlocked(id: String) = id in unlocked
     fun unlock(id: String) { unlocked += id }
 
+    private var app: Application? = null
+
     fun lockAll() {
         unlocked.clear()
         hiddenShelf = false
+        // The encryption keys go too (except for a note open in the editor, which asks again).
+        com.inknotes.app.data.Keys.clear()
+        app?.let { com.inknotes.app.data.NoteRepository.get(it).forgetPrivateClip() }
     }
 
     /**
@@ -32,6 +37,7 @@ object Vault {
 
     /** Lock everything once the app has been in the background for longer than [GRACE_MS]. */
     fun watch(app: Application) {
+        this.app = app
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             private var started = 0
             private var awaySince = 0L

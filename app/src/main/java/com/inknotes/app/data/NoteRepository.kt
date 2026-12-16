@@ -37,6 +37,8 @@ import kotlin.math.max
  *   files/notes/<id>/meta.json    title + timestamps (cheap to list)
  *   files/notes/<id>/thumb.png    preview for the list screen
  *   files/notes/<id>/images/      pictures inserted into the note
+ *   files/notes/<id>/key.json     only for encrypted notes: the sealed content key (see [NoteCipher])
+ *   files/notes/<id>/cards.json   only for encrypted notes: their flashcards, sealed
  *   files/notes/<id>/pdf/         an imported PDF the note is written on
  *   files/notes/<id>/audio/       recordings made while writing
  *
@@ -54,6 +56,11 @@ class NoteRepository private constructor(context: Context) {
     /** Copied pictures are kept here, so they can be pasted even after the original is gone. */
     private val clipDir = File(context.filesDir, "clipboard")
     private val resolver = context.contentResolver
+
+    /** Encryption of protected notes' folders. */
+    val cipher = NoteCipher(root)
+    /** Decrypted copies that a reader needs as a real file (a PDF, a recording); deleted after use. */
+    private val plainDir = File(context.cacheDir, "plain").apply { deleteRecursively() }
 
     val dispatcher = Executors.newSingleThreadExecutor { r -> Thread(r, "note-io") }.asCoroutineDispatcher()
 
@@ -85,7 +92,7 @@ class NoteRepository private constructor(context: Context) {
                     id = o.getString("id"),
                     title = o.optString("title", ""),
                     updatedAt = o.optLong("updatedAt"),
-                    thumbnailPath = if (thumb.exists()) thumb.absolutePath else null,
+                    thumbnailPath = if (thumb.exists() && !cipher.isEncrypted(dir.name)) thumb.absolutePath else null,
                     createdAt = o.optLong("createdAt", o.optLong("updatedAt")),
                     text = o.optString("text", ""),
                 )
@@ -98,21 +105,44 @@ class NoteRepository private constructor(context: Context) {
         JSONObject(File(noteDir(id), "meta.json").readText()).optString("title", "")
     }.getOrNull()
 
+    /** The note, or null if it doesn't exist or is encrypted and its password hasn't been given. */
     fun load(id: String): NoteDocument? {
         val file = File(noteDir(id), "note.json")
         if (!file.exists()) return null
-        return runCatching { NoteSerializer.fromJson(file.readText()) }.getOrNull()
+        return runCatching { NoteSerializer.fromJson(cipher.readText(id, file)!!) }.getOrNull()
     }
 
-    fun save(doc: NoteDocument, thumbnail: Bitmap?) {
+    fun noteExists(id: String): Boolean = File(noteDir(id), "note.json").isFile
+
+    /** Can the note's contents be read now (unencrypted, or its key unlocked)? */
+    fun canRead(id: String): Boolean = cipher.canRead(id)
+
+    /**
+     * Save the note. False if it couldn't be: it is encrypted and its key is no longer unlocked
+     * (nothing is ever written to an encrypted note in the clear).
+     */
+    fun save(doc: NoteDocument, thumbnail: Bitmap?): Boolean {
         val dir = noteDir(doc.id).apply { mkdirs() }
-        writeAtomically(File(dir, "note.json"), NoteSerializer.toJson(doc))
-        writeAtomically(File(dir, "meta.json"), NoteSerializer.metaJson(doc))
-        if (thumbnail != null) {
-            val tmp = File(dir, "thumb.png.tmp")
-            FileOutputStream(tmp).use { thumbnail.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            tmp.renameTo(File(dir, "thumb.png"))
+        return try {
+            // A note made inside a protected notebook is encrypted before anything is written.
+            secure(doc.id)
+            cipher.writeText(doc.id, File(dir, "note.json"), NoteSerializer.toJson(doc))
+            writeMeta(doc)
+            if (thumbnail != null) {
+                cipher.write(doc.id, File(dir, "thumb.png")) { thumbnail.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            true
+        } catch (e: NoteCipher.LockedException) {
+            android.util.Log.w("NoteRepository", "not saved: ${doc.id} is locked")
+            false
         }
+    }
+
+    /** meta.json is never encrypted (the shelf lists titles), so an encrypted note's has no words. */
+    private fun writeMeta(doc: NoteDocument) {
+        val json = if (cipher.isEncrypted(doc.id)) JSONObject(NoteSerializer.metaJson(doc)).put("text", "").toString()
+        else NoteSerializer.metaJson(doc)
+        writeAtomically(File(noteDir(doc.id), NoteCipher.META_FILE), json)
     }
 
     fun rename(id: String, title: String) {
@@ -124,24 +154,64 @@ class NoteRepository private constructor(context: Context) {
 
     fun delete(id: String) {
         noteDir(id).deleteRecursively()
+        Keys.forgetNote(id)
         updateLibrary { it.notes.remove(id) }
         if (deck().forNote(id).isNotEmpty()) updateDeck { it.removeNote(id) }
     }
 
     // ------------------------------------------------------------------ flashcards
 
-    /** Every flashcard (call on [dispatcher]). */
-    fun deck(): CardDeck = deckCache ?: run {
+    /** Cards of unencrypted notes, kept in study.json. */
+    private fun publicDeck(): CardDeck = publicDeckCache ?: run {
         val d = if (deckFile.exists()) CardDeck.fromJson(deckFile.readText()) else CardDeck()
-        deckCache = d
+        publicDeckCache = d
         d
     }
+    private var publicDeckCache: CardDeck? = null
+    private var deckVersion = -1
+    /** Encrypted notes whose cards are in [deckCache] (their cards.json is rewritten on change). */
+    private var privateLoaded: Set<String> = emptySet()
 
-    /** Change the flashcards and save them (call on [dispatcher]). */
+    private fun cardsFile(noteId: String) = File(noteDir(noteId), CARDS_FILE)
+
+    /**
+     * Every flashcard that can be read now: those in study.json, plus those of encrypted notes
+     * whose key is unlocked, which live sealed in their own folder (call on [dispatcher]).
+     */
+    fun deck(): CardDeck {
+        deckCache?.let { if (deckVersion == Keys.version) return it }
+        val cards = ArrayList(publicDeck().all)
+        val loaded = HashSet<String>()
+        root.listFiles { f -> f.isDirectory }?.forEach { dir ->
+            val id = dir.name
+            if (!cipher.isEncrypted(id) || !cipher.canRead(id)) return@forEach
+            loaded += id
+            val text = runCatching { cipher.readText(id, cardsFile(id)) }.getOrNull() ?: return@forEach
+            cards += CardDeck.fromJson(text).all
+        }
+        val d = CardDeck(cards)
+        deckCache = d
+        deckVersion = Keys.version
+        privateLoaded = loaded
+        return d
+    }
+
+    /** Change the flashcards and save them, each where its note keeps them (call on [dispatcher]). */
     fun updateDeck(change: (CardDeck) -> Unit) {
         val d = deck()
         change(d)
-        writeAtomically(deckFile, d.toJson())
+        val byNote = d.all.groupBy { it.noteId }
+        val private = byNote.keys.filter { cipher.isEncrypted(it) && cipher.canRead(it) }.toSet()
+        for (id in privateLoaded + private) {
+            val cards = byNote[id].orEmpty()
+            if (cards.isEmpty()) cardsFile(id).delete()
+            else runCatching { cipher.writeText(id, cardsFile(id), CardDeck(cards).toJson()) }
+        }
+        val pub = CardDeck(d.all.filter { it.noteId !in private })
+        writeAtomically(deckFile, pub.toJson())
+        publicDeckCache = pub
+        privateLoaded = private
+        deckVersion = Keys.version
     }
 
     // ------------------------------------------------------------------ library
@@ -166,7 +236,8 @@ class NoteRepository private constructor(context: Context) {
 
     /** Write a backup of every note and the library to [out]; returns the number of notes. */
     fun writeBackup(out: OutputStream): Int =
-        BackupArchive.write(root, library().toJson(), out, studyJson = if (deck().size > 0) deck().toJson() else null)
+        // Encrypted notes' cards travel sealed inside their folders, never in the clear.
+        BackupArchive.write(root, library().toJson(), out, studyJson = if (publicDeck().size > 0) publicDeck().toJson() else null)
 
     /** Most recent change to any note or to the library (to skip backups with nothing new). */
     fun lastChangeTime(): Long {
@@ -184,6 +255,7 @@ class NoteRepository private constructor(context: Context) {
         val r = BackupArchive.restore(input, root, File(filesDir, "restore-tmp"))
         r.libraryJson?.let { json -> updateLibrary { it.mergeFrom(Library.fromJson(json)) } }
         r.studyJson?.let { json -> updateDeck { it.mergeFrom(CardDeck.fromJson(json)) } }
+        secureAll()
         return r
     }
 
@@ -199,15 +271,14 @@ class NoteRepository private constructor(context: Context) {
         if (com.inknotes.app.model.InkLines.key(doc) != key) return
         doc.inkText = text
         doc.inkTextKey = key
-        val dir = noteDir(noteId)
-        writeAtomically(File(dir, "note.json"), NoteSerializer.toJson(doc))
-        writeAtomically(File(dir, "meta.json"), NoteSerializer.metaJson(doc))
+        cipher.writeText(noteId, File(noteDir(noteId), "note.json"), NoteSerializer.toJson(doc))
+        writeMeta(doc)
     }
 
     /** Save a picture made in the app (a graph) into a note; returns its file name. */
     fun saveImage(noteId: String, bitmap: Bitmap): String {
         val name = "${newId()}.png"
-        FileOutputStream(File(imagesDir(noteId).apply { mkdirs() }, name)).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        cipher.write(noteId, File(imagesDir(noteId), name)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return name
     }
 
@@ -233,9 +304,10 @@ class NoteRepository private constructor(context: Context) {
             doc.background = PageBackground.PLAIN
             doc.pdf = backing
             val thumb = PdfPageCache.thumbnail(file, 360)
+            // Filed first, so a PDF imported into a protected notebook is encrypted as it is saved.
+            if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
             save(doc, thumb?.let { framedThumbnail(it) })
             thumb?.recycle()
-            if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
             id
         } catch (e: Exception) {
             noteDir(id).deleteRecursively()
@@ -277,10 +349,10 @@ class NoteRepository private constructor(context: Context) {
         val thumb = runCatching {
             com.inknotes.app.canvas.NoteRenderer().renderThumbnail(doc, { byName[it] }, 480, 360)
         }.getOrNull()
+        if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
         save(doc, thumb)
         thumb?.recycle()
         imported.forEach { it.bitmap.recycle() }
-        if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
         return id
     }
 
@@ -348,8 +420,7 @@ class NoteRepository private constructor(context: Context) {
 
         val ext = if (bitmap.hasAlpha()) "png" else "jpg"
         val fileName = "${newId()}.$ext"
-        val dir = imagesDir(noteId).apply { mkdirs() }
-        FileOutputStream(File(dir, fileName)).use { out ->
+        cipher.write(noteId, File(imagesDir(noteId), fileName)) { out ->
             if (ext == "png") bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             else bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
         }
@@ -359,29 +430,133 @@ class NoteRepository private constructor(context: Context) {
     /** Keep a copy of a copied picture's file for pasting later (replaces the previous one). */
     fun stashClipImage(noteId: String, fileName: String): File? = runCatching {
         val src = imageFile(noteId, fileName)
-        if (!src.exists()) return null
+        val bytes = cipher.readBytes(noteId, src) ?: return null
         clipDir.mkdirs()
         clipDir.listFiles()?.forEach { it.delete() }
-        src.copyTo(File(clipDir, fileName), overwrite = true)
+        // A picture copied from a protected note is forgotten when the app locks (see [forgetPrivateClip]).
+        if (cipher.isEncrypted(noteId)) File(clipDir, PRIVATE_MARK).createNewFile()
+        File(clipDir, fileName).apply { writeBytes(bytes) }
     }.getOrNull()
+
+    /** Drop a picture copied from a protected note (when the app locks again). */
+    fun forgetPrivateClip() {
+        if (File(clipDir, PRIVATE_MARK).exists()) clipDir.listFiles()?.forEach { it.delete() }
+    }
 
     /** Copy a stashed picture into a note's folder; returns its new file name. */
     fun importClipImage(file: File, noteId: String): String? = runCatching {
         if (!file.exists()) return null
         val name = "${newId()}.${file.extension.ifEmpty { "jpg" }}"
-        file.copyTo(File(imagesDir(noteId).apply { mkdirs() }, name))
+        cipher.write(noteId, File(imagesDir(noteId), name), file.readBytes())
         name
     }.getOrNull()
 
     /** Decode a stored picture, downsampling if needed so it never exceeds [maxDim]. */
     fun decodeImage(noteId: String, fileName: String, maxDim: Int = 2048): Bitmap? {
-        val file = imageFile(noteId, fileName)
-        if (!file.exists()) return null
+        val bytes = runCatching { cipher.readBytes(noteId, imageFile(noteId, fileName)) }.getOrNull() ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / sample > maxDim) sample *= 2
-        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    // ------------------------------------------------------------------ encrypted files for other readers
+
+    /** A note's file as a real plain file (decrypted copy if needed); close it when done. Null if missing or locked. */
+    fun plainFile(noteId: String, file: File): NoteCipher.Plain? =
+        runCatching { cipher.plain(noteId, file, plainDir) }.getOrNull()
+
+    /** The whole of a note's file, decrypted. */
+    fun readNoteFile(noteId: String, file: File): ByteArray? = runCatching { cipher.readBytes(noteId, file) }.getOrNull()
+
+    /**
+     * The note's PDF, opened for drawing. An encrypted one is decrypted to a temporary file
+     * that is deleted as soon as it is open, so no readable copy stays behind.
+     */
+    fun openPdf(noteId: String, fileName: String, onPageReady: () -> Unit = {}): PdfPageCache? {
+        val plain = plainFile(noteId, pdfFile(noteId, fileName)) ?: return null
+        return try {
+            runCatching { PdfPageCache(plain.file, onPageReady) }.getOrNull()
+        } finally {
+            plain.close()
+        }
+    }
+
+    /** A recording, opened for reading (MediaPlayer); same as [openPdf]. Close it after use. */
+    fun openAudio(noteId: String, fileName: String): android.os.ParcelFileDescriptor? {
+        val plain = plainFile(noteId, audioFile(noteId, fileName)) ?: return null
+        return try {
+            runCatching { android.os.ParcelFileDescriptor.open(plain.file, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+        } finally {
+            plain.close()
+        }
+    }
+
+    // ------------------------------------------------------------------ keeping encryption in step
+
+    /**
+     * Bring note [id]'s files in line with the password protecting it ([Library.encryptionLock]):
+     * encrypt, decrypt or move its key to another lock, as far as the unlocked keys allow.
+     * Returns true when nothing is left to do (call on [dispatcher]).
+     */
+    fun secure(id: String, lib: Library = library()): Boolean {
+        if (!noteDir(id).isDirectory) return true
+        val target = lib.encryptionLock(id)
+        val info = cipher.keyInfo(id)
+        if (target == null) {
+            if (!cipher.isEncrypted(id)) return true
+            if (!cipher.decrypt(id)) return false
+            absorbCards(id)
+            load(id)?.let { writeMeta(it) }
+            deckCache = null
+            return true
+        }
+        val lockKey = Keys.lock(target.keyId)
+        if (info == null || !cipher.isEncrypted(id)) {
+            if (lockKey == null || target.sealedKey == null) return false
+            val cards = takePublicCards(id)
+            cipher.encrypt(id, target, lockKey)
+            if (cards.isNotEmpty()) cipher.writeText(id, cardsFile(id), CardDeck(cards).toJson())
+            deckCache = null
+            return true
+        }
+        if (info.keyId != target.keyId || info.lock != target) {
+            if (lockKey == null || target.sealedKey == null || !cipher.rewrap(id, target, lockKey)) return false
+        }
+        return cipher.sealStray(id)
+    }
+
+    /** [secure] every note; returns how many are still waiting for a password (call on [dispatcher]). */
+    fun secureAll(): Int {
+        val lib = library()
+        var waiting = 0
+        root.listFiles { f -> f.isDirectory }?.forEach { dir ->
+            if (!runCatching { secure(dir.name, lib) }.getOrDefault(false)) waiting++
+        }
+        return waiting
+    }
+
+    /** Move a note's cards out of study.json (it is being encrypted). */
+    private fun takePublicCards(id: String): List<com.inknotes.app.model.Flashcard> {
+        val pub = publicDeck()
+        val cards = pub.forNote(id)
+        if (cards.isNotEmpty()) {
+            pub.removeNote(id)
+            writeAtomically(deckFile, pub.toJson())
+        }
+        return cards
+    }
+
+    /** Move a decrypted note's cards back into study.json. */
+    private fun absorbCards(id: String) {
+        val f = cardsFile(id)
+        if (!f.isFile) return
+        val cards = runCatching { CardDeck.fromJson(f.readText()).all }.getOrNull().orEmpty()
+        val pub = publicDeck()
+        cards.forEach { pub.put(it) }
+        writeAtomically(deckFile, pub.toJson())
+        f.delete()
     }
 
     private fun writeAtomically(target: File, text: String) {
@@ -394,6 +569,9 @@ class NoteRepository private constructor(context: Context) {
     }
 
     companion object {
+        const val CARDS_FILE = "cards.json"
+        private const val PRIVATE_MARK = ".private"
+
         @Volatile
         private var instance: NoteRepository? = null
 

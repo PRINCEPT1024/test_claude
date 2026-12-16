@@ -231,8 +231,7 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
         try {
             val sources = docs.map { d ->
                 val pdf = d.pdf?.let { p ->
-                    val file = repo.pdfFile(d.id, p.fileName)
-                    if (file.exists()) runCatching { PdfPageCache(file) }.getOrNull()?.also { opened += it } else null
+                    repo.openPdf(d.id, p.fileName)?.also { opened += it }
                 }
                 PdfExporter.Source(d, docBitmaps(d), pdf)
             }

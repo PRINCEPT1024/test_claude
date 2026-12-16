@@ -3,7 +3,6 @@ package com.inknotes.app.model
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Base64
 import javax.crypto.SecretKeyFactory
@@ -43,39 +42,110 @@ data class NotePlacement(
 )
 
 /**
- * A password, kept only as a salted PBKDF2 hash: the password itself is never stored, and
- * can't be read back from this.
+ * A password. It is never stored: PBKDF2-SHA256 turns it (with a random salt) into 64 bytes.
+ * The first 32 are kept as [hash], to check a typed password; the other 32 are never stored
+ * and are the key that unseals [sealedKey], this lock's own random encryption key. That key
+ * encrypts the notes the lock protects (see [com.inknotes.app.data.NoteCipher]), so changing
+ * the password only re-seals one small key instead of every file.
+ *
+ * Copies of a lock (a deleted notebook passes its lock on to what was inside) share [keyId]
+ * and the same key. Locks made before encryption have no [sealedKey]; they get one the first
+ * time their password is typed ([open] returns the upgraded lock).
  */
-data class Lock(val salt: String, val hash: String, val iterations: Int = ITERATIONS) {
+data class Lock(
+    val salt: String,
+    val hash: String,
+    val iterations: Int = ITERATIONS,
+    val keyId: String = legacyId(salt),
+    val sealedKey: String? = null,
+) {
+    /** A lock opened with its password: its encryption key, and the lock to keep (upgraded if [upgraded]). */
+    class Opened(val lock: Lock, val key: ByteArray, val upgraded: Boolean)
 
     fun matches(password: String): Boolean {
         val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return false
-        val got = derive(password, salt, iterations)
+        val got = derive(password, salt, iterations, 256)
         return MessageDigest.isEqual(expected, got)
     }
 
-    fun toJson(): JSONObject = JSONObject().put("s", salt).put("h", hash).put("i", iterations)
+    /** This lock's key if [password] is right, else null. */
+    fun open(password: String): Opened? {
+        val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return null
+        val both = derive(password, salt, iterations, 512)
+        if (!MessageDigest.isEqual(expected, both.copyOfRange(0, 32))) return null
+        val kek = both.copyOfRange(32, 64)
+        return try {
+            val sealed = sealedKey
+            if (sealed != null) {
+                Opened(this, Crypto.open64(kek, sealed, aad()), upgraded = false)
+            } else {
+                val key = Crypto.newKey()
+                Opened(copy(sealedKey = Crypto.seal64(kek, key, aad())), key, upgraded = true)
+            }
+        } catch (e: Crypto.BadData) {
+            null
+        } finally {
+            kek.fill(0)
+            both.fill(0)
+        }
+    }
+
+    /** The key is bound to its id, so a sealed key can't be passed off as another lock's. */
+    private fun aad() = keyId.toByteArray(Charsets.UTF_8)
+
+    fun toJson(): JSONObject = JSONObject().put("s", salt).put("h", hash).put("i", iterations).put("k", keyId)
+        .apply { sealedKey?.let { put("w", it) } }
 
     companion object {
         const val ITERATIONS = 60_000
         /** Shortest password accepted. */
         const val MIN_LENGTH = 4
 
-        fun create(password: String, iterations: Int = ITERATIONS): Lock {
-            val bytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
-            val salt = Base64.getEncoder().encodeToString(bytes)
-            return Lock(salt, Base64.getEncoder().encodeToString(derive(password, salt, iterations)), iterations)
+        fun create(password: String, iterations: Int = ITERATIONS): Lock = createOpened(password, iterations).lock
+
+        /** A new lock with a new random key, already open. */
+        fun createOpened(password: String, iterations: Int = ITERATIONS): Opened {
+            val key = Crypto.newKey()
+            val id = Base64.getUrlEncoder().withoutPadding().encodeToString(Crypto.randomBytes(12))
+            return Opened(seal(password, key, id, iterations), key, upgraded = false)
+        }
+
+        private fun seal(password: String, key: ByteArray, keyId: String, iterations: Int): Lock {
+            val salt = Base64.getEncoder().encodeToString(Crypto.randomBytes(16))
+            val both = derive(password, salt, iterations, 512)
+            val kek = both.copyOfRange(32, 64)
+            try {
+                val hash = Base64.getEncoder().encodeToString(both.copyOfRange(0, 32))
+                return Lock(salt, hash, iterations, keyId, Crypto.seal64(kek, key, keyId.toByteArray(Charsets.UTF_8)))
+            } finally {
+                kek.fill(0)
+                both.fill(0)
+            }
         }
 
         fun fromJson(o: JSONObject?): Lock? {
             o ?: return null
             val salt = o.optString("s").takeIf { it.isNotEmpty() } ?: return null
             val hash = o.optString("h").takeIf { it.isNotEmpty() } ?: return null
-            return Lock(salt, hash, o.optInt("i", ITERATIONS))
+            return Lock(
+                salt, hash, o.optInt("i", ITERATIONS),
+                o.optString("k").ifEmpty { legacyId(salt) },
+                o.optString("w").takeIf { it.isNotEmpty() },
+            )
         }
 
-        private fun derive(password: String, salt: String, iterations: Int): ByteArray {
-            val spec = PBEKeySpec(password.toCharArray(), Base64.getDecoder().decode(salt), iterations, 256)
+        /** A stable id for locks made before keys existed (from their salt). */
+        fun legacyId(salt: String): String {
+            val d = MessageDigest.getInstance("SHA-256").digest(salt.toByteArray(Charsets.UTF_8))
+            return "s" + Base64.getUrlEncoder().withoutPadding().encodeToString(d.copyOfRange(0, 12))
+        }
+
+        /**
+         * PBKDF2-SHA256. Its output is made of independent 32-byte blocks, so the first block of
+         * a 512-bit result equals the 256-bit result older locks stored as their hash.
+         */
+        private fun derive(password: String, salt: String, iterations: Int, bits: Int): ByteArray {
+            val spec = PBEKeySpec(password.toCharArray(), Base64.getDecoder().decode(salt), iterations, bits)
             return try {
                 SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
             } finally {
@@ -215,6 +285,34 @@ class Library(
     }
 
     fun isNoteProtected(noteId: String): Boolean = noteLocks(noteId).isNotEmpty()
+
+    /**
+     * The lock whose key encrypts the note's files: its own password, else that of the nearest
+     * protected section or notebook it is in, else (on the hidden shelf) the hidden shelf's.
+     * Null: the note is stored unencrypted.
+     */
+    fun encryptionLock(noteId: String): Lock? {
+        val p = placement(noteId)
+        p.lock?.let { return it }
+        path(p.folderId).asReversed().firstNotNullOfOrNull { it.lock }?.let { return it }
+        return if (isNoteHidden(noteId)) hiddenShelfLock else null
+    }
+
+    /** Every lock in the library, by key id (copies share one). */
+    fun locksByKey(): Map<String, Lock> {
+        val out = LinkedHashMap<String, Lock>()
+        hiddenShelfLock?.let { out[it.keyId] = it }
+        folders.forEach { f -> f.lock?.let { out[it.keyId] = it } }
+        notes.values.forEach { p -> p.lock?.let { out[it.keyId] = it } }
+        return out
+    }
+
+    /** Put [new] in place of every copy of the lock with the same key id (e.g. once upgraded). */
+    fun replaceLock(new: Lock) {
+        for (i in folders.indices) if (folders[i].lock?.keyId == new.keyId) folders[i] = folders[i].copy(lock = new)
+        for ((k, p) in notes.toList()) if (p.lock?.keyId == new.keyId) notes[k] = p.copy(lock = new)
+        if (hiddenShelfLock?.keyId == new.keyId) hiddenShelfLock = new
+    }
 
     /** Every tag in use, alphabetical. */
     fun allTags(): List<String> = notes.values.flatMap { it.tags }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)

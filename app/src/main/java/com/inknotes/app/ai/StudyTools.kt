@@ -25,9 +25,10 @@ class StudyTools(private val context: Context, private val repo: NoteRepository)
         images.forEach { parts += ClaudeClient.Part.Jpeg(it) }
         doc.pdf?.let { p ->
             val f = repo.pdfFile(doc.id, p.fileName)
-            if (f.isFile && f.length() in 1..MAX_PDF_BYTES && p.pageCount <= MAX_PDF_PAGES) {
+            val bytes = if (f.isFile && f.length() in 1..MAX_PDF_BYTES && p.pageCount <= MAX_PDF_PAGES) repo.readNoteFile(doc.id, f) else null
+            if (bytes != null && bytes.size in 1..MAX_PDF_BYTES) {
                 parts += ClaudeClient.Part.Text("The note is written on this PDF (its full text and pages):")
-                parts += ClaudeClient.Part.Pdf(f.readBytes(), title)
+                parts += ClaudeClient.Part.Pdf(bytes, title)
             }
         }
         val text = StudyAi.noteText(doc)

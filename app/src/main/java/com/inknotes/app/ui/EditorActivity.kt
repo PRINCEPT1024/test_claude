@@ -170,12 +170,11 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         if (uri == null) return@registerForActivityResult
         val copy = d.snapshotCopy()
         val bitmaps = canvasView.bitmapProvider
-        val pdfFile = copy.pdf?.let { repo.pdfFile(copy.id, it.fileName) }
         lifecycleScope.launch {
             val pages = withContext(Dispatchers.IO) {
                 runCatching {
                     // Its own copy of the PDF pages, so closing the editor can't cut the export short.
-                    val pdf = pdfFile?.let { f -> runCatching { PdfPageCache(f) }.getOrNull() }
+                    val pdf = copy.pdf?.let { repo.openPdf(copy.id, it.fileName) }
                     try {
                         contentResolver.openOutputStream(uri)?.use { PdfExporter.export(copy, bitmaps, it, pdf) }
                     } finally {
@@ -337,10 +336,35 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
 
     private var relocking = false
 
+    /** Set once the note's earlier password has been asked for (see [openDocument]). */
+    private var askedOldPassword = false
+
     private fun openDocument(noteId: String?) {
         lifecycleScope.launch {
-            val loaded = withContext(repo.dispatcher) {
-                noteId?.let { id -> repo.markOpened(id); repo.load(id) }
+            val (loaded, exists) = withContext(repo.dispatcher) {
+                if (noteId == null) return@withContext null to false
+                // Keep this note's key while it is open, so it can still be saved after the app locks.
+                com.inknotes.app.data.Keys.pin(noteId)
+                // Seal recordings made since, and finish any encryption that was waiting for its password.
+                runCatching { repo.secure(noteId) }
+                repo.markOpened(noteId)
+                repo.load(noteId) to repo.noteExists(noteId)
+            }
+            if (loaded == null && exists && noteId != null) {
+                // Encrypted, but not with the key just unlocked: it was locked with an earlier
+                // password (an old backup, or a change that couldn't finish). Its key file says which.
+                val old = withContext(repo.dispatcher) { repo.cipher.keyInfo(noteId)?.lock }
+                if (old != null && !askedOldPassword) {
+                    askedOldPassword = true
+                    PasswordDialogs.check(this@EditorActivity, getString(R.string.password_needed), getString(R.string.note_old_password), old, onCancel = { finish() }) {
+                        openDocument(noteId)
+                    }
+                } else {
+                    // Never replace an unreadable note with a blank one.
+                    android.widget.Toast.makeText(this@EditorActivity, R.string.note_cant_open, android.widget.Toast.LENGTH_LONG).show()
+                    finish()
+                }
+                return@launch
             }
             val d = loaded ?: NoteDocument.create(
                 noteId ?: newId(),
@@ -353,9 +377,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             }
             doc = d
             d.pdf?.let { p ->
-                pdfCache = runCatching {
-                    PdfPageCache(repo.pdfFile(d.id, p.fileName)) { canvasView.invalidateBase() }
-                }.getOrNull()
+                pdfCache = withContext(repo.dispatcher) { repo.openPdf(d.id, p.fileName) { canvasView.invalidateBase() } }
                 canvasView.pdfPages = pdfCache
             }
             canvasView.document = d
@@ -1887,6 +1909,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 }
             }
         }
+        // After the last save (queued on the same thread), the note's key need not be kept any more.
+        intent.getStringExtra(EXTRA_NOTE_ID)?.let { id -> repo.appScope.launch { com.inknotes.app.data.Keys.unpin(id) } }
     }
 
     /** Snapshot on the main thread, write on the IO thread. */

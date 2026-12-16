@@ -247,10 +247,16 @@ class MainActivity : AppCompatActivity() {
     private fun unlockThen(locks: List<Pair<String, com.inknotes.app.model.Lock>>, then: () -> Unit) =
         PasswordDialogs.checkAll(this, getString(R.string.password_needed), locks, { getString(R.string.password_for, nameOf(it)) }, onOk = then)
 
-    /** Change the library on the repository's thread, then reload. */
+    /**
+     * Change the library on the repository's thread, then reload. Notes whose protection
+     * changed are encrypted, decrypted or re-keyed to match straight away.
+     */
     private fun editLibrary(change: (Library) -> Unit) {
         lifecycleScope.launch {
-            withContext(repo.dispatcher) { repo.updateLibrary(change) }
+            withContext(repo.dispatcher) {
+                repo.updateLibrary(change)
+                runCatching { repo.secureAll() }
+            }
             refresh()
         }
     }
@@ -722,6 +728,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, 4, 3, if (p.favorite) R.string.unfavorite else R.string.favorite)
             menu.add(0, 6, 4, R.string.share_as)
             menu.add(0, 7, 5, if (p.lock == null) R.string.protect else R.string.unprotect)
+            if (p.lock != null) menu.add(0, 9, 5, R.string.change_password)
             menu.add(0, 8, 6, if (p.hidden) R.string.unhide else R.string.hide)
             menu.add(0, 5, 7, R.string.delete)
             setOnMenuItemClickListener {
@@ -732,6 +739,9 @@ class MainActivity : AppCompatActivity() {
                     3 -> showTagsDialog(note)
                     4 -> editLibrary { lib -> lib.toggleFavorite(note.id) }
                     7 -> if (p.lock == null) protectNote(note) else unprotect(note.id, p.lock) { lib -> lib.update(note.id) { x -> x.copy(lock = null) } }
+                    9 -> p.lock?.let { old ->
+                        changePassword(note.id, old, note.title.ifBlank { getString(R.string.untitled) }) { lib, new -> lib.update(note.id) { x -> x.copy(lock = new) } }
+                    }
                     8 -> if (p.hidden) editLibrary { lib -> lib.update(note.id) { x -> x.copy(hidden = false) } }
                     else toHiddenShelf { lib -> lib.update(note.id) { x -> x.copy(hidden = true) } }
                     5 -> confirmDelete(note)
@@ -759,11 +769,44 @@ class MainActivity : AppCompatActivity() {
             snack(getString(R.string.unprotected))
         }
 
+    /**
+     * A new password for a notebook or note ([id], now locked by [old]): the old one first, then
+     * the new one twice. Its notes are re-keyed to the new password (their files stay as they are).
+     */
+    private fun changePassword(id: String, old: com.inknotes.app.model.Lock, name: String, put: (Library, com.inknotes.app.model.Lock) -> Unit) =
+        PasswordDialogs.check(this, getString(R.string.change_password_title), getString(R.string.password_current_for, name), old) {
+            PasswordDialogs.create(this, getString(R.string.protect_title, name), getString(R.string.protect_warning)) { new ->
+                editLibrary { lib -> put(lib, new) }
+                snack(getString(R.string.password_changed))
+            }
+        }
+
+    /** Hidden shelf ⋮ → Change hidden shelf password…: the current one, then the new one. */
+    private fun changeHiddenShelfPassword() {
+        val old = library.hiddenShelfLock ?: return
+        PasswordDialogs.check(this, getString(R.string.hidden_password_change), getString(R.string.hidden_password_current), old) {
+            PasswordDialogs.create(this, getString(R.string.hidden_password_new), getString(R.string.hidden_setup_msg)) { new ->
+                Vault.hiddenShelf = true
+                editLibrary { lib -> lib.hiddenShelfLock = new }
+                snack(getString(R.string.password_changed))
+            }
+        }
+    }
+
     /** Put something on the hidden shelf, setting up the shelf's password the first time. */
     private fun toHiddenShelf(change: (Library) -> Unit) {
-        if (library.hiddenShelfLock != null) {
-            editLibrary(change)
-            snack(getString(R.string.hidden_done))
+        val shelf = library.hiddenShelfLock
+        if (shelf != null) {
+            val move = {
+                editLibrary(change)
+                snack(getString(R.string.hidden_done))
+            }
+            // Hidden notes are encrypted with the shelf's key, so its password is needed (once per visit).
+            if (Vault.hiddenShelf) move()
+            else PasswordDialogs.check(this, getString(R.string.hidden_shelf), getString(R.string.hidden_enter), shelf) {
+                Vault.hiddenShelf = true
+                move()
+            }
             return
         }
         PasswordDialogs.create(this, getString(R.string.hidden_setup_title), getString(R.string.hidden_setup_msg)) { lock ->
@@ -837,8 +880,9 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.move_to)
             .setSingleChoiceItems(labels.toTypedArray(), checked) { d, which ->
                 val target = if (which == 0) null else tree[which - 1].first.id
-                editLibrary { it.moveNote(note.id, target) }
                 d.dismiss()
+                // Into a protected notebook: its password, so the note can be encrypted with its key.
+                unlockThen(library.folderLocks(target)) { editLibrary { it.moveNote(note.id, target) } }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -918,6 +962,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(0, 5, 2, if (f.favorite) R.string.unfavorite else R.string.favorite)
             menu.add(0, 4, 3, R.string.share_notebook)
             menu.add(0, 6, 4, if (f.lock == null) R.string.protect else R.string.unprotect)
+            if (f.lock != null) menu.add(0, 8, 4, R.string.change_password)
             if (top) menu.add(0, 7, 5, if (f.hidden) R.string.unhide else R.string.hide)
             menu.add(0, 3, 6, R.string.delete)
             setOnMenuItemClickListener {
@@ -928,6 +973,7 @@ class MainActivity : AppCompatActivity() {
                     5 -> editLibrary { lib -> lib.toggleFolderFavorite(f.id) }
                     6 -> if (f.lock == null) unlockThen(locks) { protectFolder(f) }
                     else unprotect(f.id, f.lock) { lib -> lib.updateFolder(f.id) { x -> x.copy(lock = null) } }
+                    8 -> f.lock?.let { old -> changePassword(f.id, old, f.name) { lib, new -> lib.updateFolder(f.id) { x -> x.copy(lock = new) } } }
                     7 -> if (f.hidden) editLibrary { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = false) } }
                     else toHiddenShelf { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = true) } }
                     3 -> confirmDeleteFolder(f)
@@ -1134,6 +1180,7 @@ class MainActivity : AppCompatActivity() {
         menu.findItem(R.id.action_new_folder)?.setTitle(if (inFolder) R.string.new_section else R.string.new_notebook)
         menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME || hiddenView
         menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
+        menu.findItem(R.id.action_hidden_password)?.isVisible = hiddenView && library.hiddenShelfLock != null
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -1141,6 +1188,7 @@ class MainActivity : AppCompatActivity() {
         when (item.itemId) {
             R.id.action_home -> goHome()
             R.id.action_hidden_shelf -> openHiddenShelf()
+            R.id.action_hidden_password -> changeHiddenShelfPassword()
             R.id.action_theme -> ThemeSettings.showDialog(this)
             R.id.action_new_folder -> {
                 val parent = if (mode == Mode.NOTEBOOKS) folderId else null
