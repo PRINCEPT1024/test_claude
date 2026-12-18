@@ -467,6 +467,7 @@
     <string name="password_mismatch">The two passwords are not the same</string>
     <string name="unlock">Unlock</string>
     <string name="password_wrong">Wrong password</string>
+    <string name="password_empty">Type the password first</string>
     <string name="password_needed">Password needed</string>
     <string name="password_for">Enter the password for “%s”.</string>
     <string name="protect">Protect with password…</string>

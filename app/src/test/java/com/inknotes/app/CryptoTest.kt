@@ -134,4 +134,20 @@ class CryptoTest {
         assertEquals(shelf, lib.encryptionLock("n3"))
         assertNull(lib.encryptionLock("n4"))
     }
+
+    @Test
+    fun emptyPasswordOrDamagedLockIsWrongNotACrash() {
+        val lock = Lock.create("secret", iterations = 1_000)
+        // Android's PBKDF2 throws on an empty password; the lock must answer "wrong" first.
+        assertNull(lock.open(""))
+        assertFalse(lock.matches(""))
+        // A lock whose stored settings make key derivation throw (here an iteration count of 0).
+        val broken = lock.copy(iterations = 0)
+        assertNull(broken.open("secret"))
+        assertFalse(broken.matches("secret"))
+        val badSalt = lock.copy(salt = "not base64 !!")
+        assertNull(badSalt.open("secret"))
+        // The real password still works.
+        assertNotNull(lock.open("secret"))
+    }
 }

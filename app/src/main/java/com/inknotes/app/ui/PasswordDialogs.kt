@@ -107,9 +107,15 @@ object PasswordDialogs {
             val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             button.setOnClickListener {
                 val typed = e.text?.toString().orEmpty()
+                if (typed.isEmpty()) {
+                    l.error = a.getString(R.string.password_empty)
+                    e.requestFocus()
+                    return@setOnClickListener
+                }
+                l.error = null
                 button.isEnabled = false
                 a.lifecycleScope.launch {
-                    val opened = withContext(Dispatchers.Default) { lock.open(typed) }
+                    val opened = withContext(Dispatchers.Default) { runCatching { lock.open(typed) }.getOrNull() }
                     button.isEnabled = true
                     if (opened != null) {
                         ok = true

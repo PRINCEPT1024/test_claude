@@ -63,15 +63,19 @@ data class Lock(
     class Opened(val lock: Lock, val key: ByteArray, val upgraded: Boolean)
 
     fun matches(password: String): Boolean {
+        if (password.isEmpty()) return false
         val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return false
-        val got = derive(password, salt, iterations, 256)
+        val got = runCatching { derive(password, salt, iterations, 256) }.getOrNull() ?: return false
         return MessageDigest.isEqual(expected, got)
     }
 
     /** This lock's key if [password] is right, else null. */
     fun open(password: String): Opened? {
+        // No password can be right when empty (Android's PBKDF2 also throws on an empty one).
+        if (password.isEmpty()) return null
         val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return null
-        val both = derive(password, salt, iterations, 512)
+        // A damaged lock (bad salt, odd iteration count) is treated as a wrong password, never a crash.
+        val both = runCatching { derive(password, salt, iterations, 512) }.getOrNull() ?: return null
         if (!MessageDigest.isEqual(expected, both.copyOfRange(0, 32))) return null
         val kek = both.copyOfRange(32, 64)
         return try {
