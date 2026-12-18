@@ -67,15 +67,6 @@ class NoteRepository private constructor(context: Context) {
     /** Scope for work that must outlive a screen (e.g. saving when the editor closes). */
     val appScope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    /**
-     * Notes that may be read without a password and outside the hidden shelf: what search,
-     * Today, reminders and "Ask my notes" look at.
-     */
-    fun openNotes(): List<NoteSummary> {
-        val lib = library()
-        return listNotes().filter { !lib.isNoteHidden(it.id) && !lib.isNoteProtected(it.id) }
-    }
-
         fun noteDir(id: String) = File(root, id)
     fun imagesDir(id: String) = File(noteDir(id), "images")
     fun imageFile(noteId: String, fileName: String) = File(imagesDir(noteId), fileName)
@@ -466,9 +457,6 @@ class NoteRepository private constructor(context: Context) {
     /** A note's file as a real plain file (decrypted copy if needed); close it when done. Null if missing or locked. */
     fun plainFile(noteId: String, file: File): NoteCipher.Plain? =
         runCatching { cipher.plain(noteId, file, plainDir) }.getOrNull()
-
-    /** The whole of a note's file, decrypted. */
-    fun readNoteFile(noteId: String, file: File): ByteArray? = runCatching { cipher.readBytes(noteId, file) }.getOrNull()
 
     /**
      * The note's PDF, opened for drawing. An encrypted one is decrypted to a temporary file

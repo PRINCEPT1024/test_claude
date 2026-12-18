@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Downloads the handwriting recognition model for the chosen language (ML Kit). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Focus timer: ring on time when a focus session or break ends, also after a restart. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

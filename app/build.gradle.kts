@@ -33,20 +33,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-
-    packaging {
-        resources {
-            // Duplicate metadata from the Claude SDK's JSON / HTTP libraries.
-            excludes += setOf(
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
-                "META-INF/DEPENDENCIES",
-                "META-INF/LICENSE*",
-                "META-INF/NOTICE*",
-                "META-INF/FastDoubleParser-*",
-                "META-INF/native-image/**",
-            )
-        }
-    }
 }
 
 dependencies {
@@ -61,8 +47,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     // On-device handwriting recognition (handwriting to text, search, maths).
     implementation("com.google.mlkit:digital-ink-recognition:18.1.0")
-    // Claude API (study tools), used with the student's own API key.
-    implementation("com.anthropic:anthropic-java:3.16.0")
 
     testImplementation("junit:junit:4.13.2")
     // Real org.json for JVM unit tests (the Android stub throws).

@@ -1,24 +1,17 @@
 package com.inknotes.app
 
-import com.inknotes.app.model.AskRank
 import com.inknotes.app.model.CardDeck
-import com.inknotes.app.model.CornellFill
-import com.inknotes.app.model.CornellSheet
 import com.inknotes.app.model.Flashcard
 import com.inknotes.app.model.Grade
 import com.inknotes.app.model.NoteDocument
 import com.inknotes.app.model.NoteSearch
 import com.inknotes.app.model.NoteSerializer
-import com.inknotes.app.model.PageLayout
 import com.inknotes.app.model.Recording
 import com.inknotes.app.model.Srs
-import com.inknotes.app.model.StudyAi
-import com.inknotes.app.model.TextRegion
 import com.inknotes.app.model.Transcript
 import com.inknotes.app.model.TranscriptPart
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,72 +77,6 @@ class StudyTest {
     }
 
     @Test
-    fun aiAnswersAreReadDefensively() {
-        val cards = StudyAi.parseCards("""{"cards":[{"front":" Q1 ","back":"A1"},{"front":"","back":"x"}]}""")
-        assertEquals(listOf("Q1" to "A1"), cards)
-        val quiz = StudyAi.parseQuiz(
-            """{"questions":[{"question":"2+2?","options":["3","4","5","6"],"answer":1,"explanation":"Sum"},
-               {"question":"bad","options":["a","b"],"answer":7,"explanation":""}]}""",
-        )
-        assertEquals(1, quiz.size)
-        assertEquals("4", quiz[0].options[quiz[0].answer])
-        val fill = StudyAi.parseCornell("""{"pages":[{"page":1,"cues":[{"block":2,"cue":"Why?"},{"block":1,"cue":" "}],"summary":"S"}]}""")
-        assertEquals(listOf(2 to "Why?"), fill[0].cues)
-        assertEquals("S", fill[0].summary)
-        val ans = StudyAi.parseAnswer("""{"answer":"Yes","sources":["a","a","b"]}""")
-        assertEquals(listOf("a", "b"), ans.sources)
-        val lec = StudyAi.parseLecture("""{"summary":"Sum","keyPoints":["- one","two"]}""")
-        assertEquals("Lecture\nSum\n\n• one\n• two", lec.asText("Lecture"))
-        // Schemas are strict objects, as structured outputs require.
-        assertEquals(false, StudyAi.cardsSchema["additionalProperties"])
-        assertEquals(listOf("cards"), StudyAi.cardsSchema["required"])
-    }
-
-    @Test
-    fun cornellBlocksAndCuesSitBesideTheNotes() {
-        val sheet = CornellSheet.of(PageLayout.A4_PORTRAIT, 100f).single()
-        assertTrue(sheet.cueRight > sheet.cueLeft && sheet.notesRight > sheet.notesLeft)
-        val x = sheet.notesLeft + 20f
-        val regions = listOf(
-            TextRegion(x, 200f, x + 300f, 230f, "Photosynthesis"),
-            TextRegion(x, 240f, x + 300f, 270f, "makes glucose"),
-            TextRegion(x, 420f, x + 300f, 450f, "Respiration"),
-            TextRegion(sheet.cueLeft + 5f, 210f, sheet.cueLeft + 80f, 240f, "cue"), // cue column, not notes
-        )
-        val blocks = CornellFill.blocks(sheet, regions)
-        assertEquals(2, blocks.size)
-        assertEquals("Photosynthesis makes glucose", blocks[0].text)
-        assertEquals(200f, blocks[0].top)
-        assertTrue(CornellFill.cuesUsed(sheet, regions))
-        assertFalse(CornellFill.summaryUsed(sheet, regions))
-        // Two cues for the same block are stacked, not drawn on top of each other.
-        val placed = CornellFill.placeCues(sheet, blocks, listOf(2 to "What is respiration?", 1 to "What does it make?", 1 to "Where?"), { 40f })
-        assertEquals(3, placed.size)
-        assertEquals(200f, placed[0].first)
-        assertEquals(248f, placed[1].first)
-        assertEquals(420f, placed[2].first)
-        // An infinite canvas repeats the template on A4 blocks.
-        assertEquals(3, CornellSheet.of(PageLayout.INFINITE, PageLayout.A4_PORTRAIT.height * 2.5f).size)
-    }
-
-    @Test
-    fun askRankPrefersNotesSharingRareWords() {
-        val notes = listOf(
-            AskRank.Note("1", "Biology", "Mitochondria are the powerhouse of the cell. The cell makes ATP.", 1),
-            AskRank.Note("2", "History", "The French revolution began in 1789. The cell was a prison.", 2),
-            AskRank.Note("3", "Shopping", "milk eggs bread", 3),
-        )
-        val picked = AskRank.pick("What do mitochondria make?", notes, budgetChars = 10_000)
-        assertEquals("1", picked.first().id)
-        assertFalse(picked.any { it.id == "3" })
-        // No matching words: most recent notes instead.
-        assertEquals("3", AskRank.pick("zzz qqq", notes, 10_000).first().id)
-        // The budget limits how much is sent.
-        assertEquals(1, AskRank.pick("cell", notes, budgetChars = 120).size)
-        assertTrue(AskRank.context(picked, "Untitled").startsWith("<note id=\"1\" title=\"Biology\">"))
-    }
-
-    @Test
     fun transcriptsAreSavedTimedAndSearchable() {
         val parts = listOf(TranscriptPart(0, "welcome to"), TranscriptPart(5_000, "thermodynamics"), TranscriptPart(70_000, "entropy rises"))
         assertEquals("[0:00] welcome to thermodynamics\n\n[1:10] entropy rises", Transcript.timed(parts))
@@ -159,6 +86,5 @@ class StudyTest {
         assertEquals(parts, back.recordings.single().transcript)
         assertTrue(JSONObject(NoteSerializer.metaJson(doc)).getString("text").contains("entropy"))
         assertTrue(NoteSearch.matches(NoteSearch.parse("entropy"), "Physics", NoteSearch.indexText(doc), emptyList()))
-        assertTrue(StudyAi.noteText(doc).contains("thermodynamics"))
     }
 }

@@ -135,7 +135,7 @@ def steps(items):
 
 
 class Badge(Flowable):
-    """A small coloured label: FREE or NEEDS API KEY."""
+    """A small coloured label."""
 
     def __init__(self, text, fg, bg):
         super().__init__()
@@ -194,8 +194,7 @@ def table(rows, widths, header=True, accent=INK):
 def feature(num, title, group, where, what, how_to, how_it_works, extra=None, good=None):
     """One feature section: heading, badge, where to find it, what, steps, how it works, notes."""
     free = group == "free"
-    badge = Badge("FREE · NO API KEY" if free else "NEEDS CLAUDE API KEY",
-                  FREE if free else KEY, FREE_BG if free else KEY_BG)
+    badge = Badge("FREE · ON YOUR PHONE", FREE, FREE_BG)
     out = [KeepTogether([
         heading("%s&nbsp;&nbsp;%s" % (num, title), 1, S["h1"], "%s  %s" % (num, title)),
         badge, Spacer(1, 5),
@@ -410,7 +409,7 @@ FREE_FEATURES = [
          where="In a note: ⋮ → <b>Recordings</b> → choose a recording → <b>Transcribe</b> / "
                "<b>Show transcript</b>",
          what="Turn a recording into text without sending the audio anywhere. Transcripts become searchable "
-              "and are used by the lecture summary (B5).",
+              "and can be copied as text.",
          how_to=[
              "Open <b>Recordings</b>, pick a recording and tap <b>Transcribe</b>.",
              "A progress window shows <i>Transcribing recording 1 of 1 on this phone…</i>. You can cancel.",
@@ -418,7 +417,7 @@ FREE_FEATURES = [
          ],
          how_it_works=[
              "The app decodes the audio and feeds it to Android’s <b>on-device</b> speech recogniser "
-             "(Google speech services). The audio never leaves the phone and no API key is needed.",
+             "(Google speech services). The audio never leaves the phone.",
              "Requires <b>Android 13 or newer</b>. If the speech model for your language is still downloading, "
              "the app asks you to try again in a few minutes; if your language isn’t offered on-device, it "
              "tells you so.",
@@ -527,7 +526,7 @@ FREE_FEATURES = [
          how_to=[
              "Tap <b>Today</b>. The top part is the focus timer (see A11).",
              "<b>Flashcards</b> shows how many cards are due; tap <b>Review</b> to go through them "
-             "(see B2 for how reviewing works).",
+             "(see A15 for how reviewing works).",
              "<b>Look again</b> lists notes you wrote 1, 3, 7, 14, 30 or 60 days ago, e.g. "
              "<i>Cell biology — written 3 days ago</i>. Tap one to open it.",
              "Turn on <b>Remind me at 5 pm when there’s something to review</b> for a daily notification. "
@@ -538,8 +537,7 @@ FREE_FEATURES = [
              "A note is left out if you have already opened it today.",
              "The reminder is checked once a day around 5 pm and only notifies you if there is something due.",
          ],
-         good="Reviewing flashcards, and the whole Today screen, is free and works offline. Only "
-              "<i>making</i> flashcards with Claude (B2) needs an API key."),
+         good="The whole Today screen works offline."),
     dict(num="A13", title="Dictation: type by speaking", group="free",
          where="In a note: the <b>microphone</b> button at the start of the text bar (shown with the "
                "<b>Text</b> tool or while typing in a text box)",
@@ -585,7 +583,7 @@ FREE_FEATURES = [
              "the new one twice.",
              "<b>Hidden shelf:</b> long-press a notebook or loose note → <b>Move to hidden shelf</b>. The "
              "first time, choose the hidden shelf’s password. Hidden items disappear from the bookshelf, "
-             "the lists, search, Today and Ask my notes.",
+             "the lists, search and Today.",
              "To see them: Home ⋮ → <b>Hidden shelf</b> and enter its password. The shelf looks the same, "
              "with <i>Hidden notebooks</i> and <i>Hidden notes</i>. Long-press an item → <b>Return to the "
              "bookshelf</b> to bring it back. The back arrow or the house button leaves the hidden shelf.",
@@ -618,60 +616,29 @@ FREE_FEATURES = [
              "encrypted as soon as it stops.",
              "Notes protected before this version are encrypted the first time their password is entered.",
              "Protected and hidden pages are kept out of Android’s recent-apps preview and screenshots, and "
-             "out of AI features and the Today queue.",
+             "out of the Today queue.",
              "Search finds a protected note by its title only, never by its contents.",
          ],
          good="A forgotten password cannot be recovered or reset, for a book or for the hidden shelf, and "
               "because the notes are encrypted, nobody (including the app) can open them without it. Choose "
               "ones you will remember."),
-]
-
-KEY_FEATURES = [
-    dict(num="B1", title="Fill in Cornell cues and summary", group="key",
-         where="In a note with <b>Page style → Cornell notes</b>: <b>Study</b> (graduation-cap button) → "
-               "<b>Fill in Cornell cues &amp; summary</b>",
-         what="Take notes in the wide right-hand column as usual. Claude writes short cue questions in the "
-              "left column, beside the notes they refer to, and a summary in the box at the bottom of each "
-              "page.",
+    dict(num="A15", title="Review flashcards with spaced repetition", group="free",
+         where="In a note: ⋮ → <b>Review flashcards (n)</b>. Everywhere: home ⋮ → <b>Review flashcards</b>, "
+               "or <b>Today</b>. These appear only while you have flashcards.",
+         what="Flashcards you made with earlier versions of InkNotes stay with their notes. The app shows each "
+              "card again at the right moment to fix it in memory.",
          how_to=[
-             "Set the page style to <b>Cornell notes</b> (⋮ → Page style) and take your notes in the main "
-             "column.",
-             "Tap <b>Study → Fill in Cornell cues &amp; summary</b>. A <i>Writing cues and summaries…</i> "
-             "window appears; you can cancel it.",
-             "Cues appear as small text in the cue column next to the matching blocks of notes, and a "
-             "2–4 sentence summary appears in each page’s summary box.",
-             "Don’t like them? One <b>Undo</b> removes everything that was added.",
-             "Cover the right-hand column and quiz yourself from the cues; that is the Cornell method.",
-         ],
-         how_it_works=[
-             "The app finds each page that has notes but no cues or summary yet, works out where each block of "
-             "notes starts, and sends Claude a picture of every such page (up to 10 pages at a time) plus any "
-             "handwriting it has already read.",
-             "Claude reads your handwriting from the pictures and replies with cues tied to specific blocks; "
-             "the app places each cue beside its block so it doesn’t overlap your writing.",
-             "Pages that already have cues or a summary are left alone, so you can run it again after adding "
-             "more pages.",
-         ]),
-    dict(num="B2", title="Make flashcards, then review with spaced repetition", group="key",
-         where="In a note: <b>Study → Make flashcards</b> and <b>Study → Review flashcards (n)</b>. "
-               "Everywhere: home ⋮ → <b>Review flashcards</b>, or <b>Today</b>",
-         what="Claude turns a note into question-and-answer flashcards. The app then shows each card again at "
-              "the right moment to fix it in memory.",
-         how_to=[
-             "In a note, tap <b>Study → Make flashcards</b>. When it finishes you’ll see <i>Added 12 "
-             "flashcards</i> (the number depends on the note’s length: 6 to 30).",
-             "Running it again on the same note adds only new questions; it skips ones you already have.",
-             "Review: tap <b>Review flashcards</b>. Read the question, try to recall the answer, then tap "
+             "Tap <b>Review flashcards</b>. Read the question, try to recall the answer, then tap "
              "<b>Show answer</b>.",
              "Rate yourself honestly. Each button shows when you’ll see the card next:",
          ],
          how_it_works=[
-             "Making cards sends the note (page pictures, the imported PDF if any, and text) to Claude, which "
-             "writes concise cards that test one idea each.",
              "Reviewing uses the SM-2 spaced-repetition algorithm and runs completely on the phone, offline "
              "and free. Each card remembers how easy you find it, and the gap grows each time you get it right.",
-             "Cards are saved with your notes, included in backups, and removed if you delete their note. "
-             "Use <b>Delete card</b> during review to drop a card you don’t want.",
+             "Cards are saved with your notes, included in backups, encrypted with protected notes, and removed "
+             "if you delete their note. Use <b>Delete card</b> during review to drop a card you don’t want.",
+             "This version has no way to make new flashcards: they were made by the AI study tools, which have "
+             "been removed.",
          ],
          extra=[Spacer(1, 6), table([
              ["Button", "Meaning", "Next review"],
@@ -679,62 +646,9 @@ KEY_FEATURES = [
              ["Hard", "I remembered with difficulty", "A little later than last time (at least 1 day)"],
              ["Good", "I remembered", "1 day, then 3 days, then the gap keeps multiplying"],
              ["Easy", "Too easy", "4 days at first, then much longer gaps"],
-         ], [22 * mm, 48 * mm, W - 2 * MARGIN - 70 * mm], accent=KEY)]),
-    dict(num="B3", title="Quiz me", group="key",
-         where="In a note: <b>Study → Quiz me</b>",
-         what="A multiple-choice quiz written from the note, testing understanding rather than word-for-word "
-              "recall.",
-         how_to=[
-             "Tap <b>Study → Quiz me</b>. Claude writes 5 to 12 questions depending on the note’s length.",
-             "Choose an answer. You see straight away whether it was right, the correct answer, and a short "
-             "explanation. Tap <b>Next</b>.",
-             "At the end you get your score. If you missed any, tap <b>Make flashcards from the ones you "
-             "missed</b> to add them to your review deck.",
-         ],
-         how_it_works=[
-             "The note’s pages and text are sent to Claude, which returns questions, four options each, "
-             "the right answer and an explanation, in a fixed format the app checks before showing it.",
-             "Each run produces a fresh quiz.",
-         ]),
-    dict(num="B4", title="Ask my notes", group="key",
-         where="Home screen: <b>Ask my notes</b> (speech-bubble button)",
-         what="Ask a question in plain words and get an answer drawn from all your notes, with links to the "
-              "notes it came from.",
-         how_to=[
-             "Tap <b>Ask my notes</b> and type a question, e.g. <i>What are the stages of mitosis?</i> or "
-             "<i>When is the chemistry assignment due?</i>",
-             "Tap <b>Ask</b>. The answer appears with <b>From these notes</b> buttons below it.",
-             "Tap a note button to open that note.",
-         ],
-         how_it_works=[
-             "The app first ranks your notes on the phone by how well their words match your question "
-             "(rarer words and title matches count more) and picks the best ones, up to 25 notes.",
-             "Only those notes’ text is sent to Claude: typed text, handwriting the app has already read "
-             "(see A2), and recording transcripts. Pictures are not sent for this feature.",
-             "Claude is told to answer only from those notes and to list the ones it used. If your notes don’t "
-             "contain the answer, it says so and points to what is closest.",
-         ],
-         good="Handwriting can only be used once the app has read it in the background (A2). If a fresh "
-              "handwritten note isn’t found, leave and reopen it once, with the handwriting model downloaded."),
-    dict(num="B5", title="Transcribe and summarise a lecture", group="key",
-         where="In a note with a recording: <b>Study → Transcribe &amp; summarise lecture</b>",
-         what="Combine what was said (the recording) with what you wrote into one clear summary with key "
-              "points, which you can add to the note.",
-         how_to=[
-             "Record the lecture while taking notes (A6).",
-             "Tap <b>Study → Transcribe &amp; summarise lecture</b>. Recordings not yet transcribed are "
-             "transcribed on the phone first (A7).",
-             "Claude writes the summary: a short paragraph on what the lecture covered, then 4–10 key points "
-             "(facts, definitions, steps, deadlines or tasks mentioned). The window also shows the transcript.",
-             "Tap <b>Add to note</b> to place the summary below your existing notes as typed text.",
-         ],
-         how_it_works=[
-             "Transcription is on-device and free (A7); only the resulting text is sent to Claude, together "
-             "with your note’s pages and text. The audio itself is never uploaded.",
-             "On phones older than Android 13 (no on-device transcription) the summary is based on your "
-             "written notes only.",
-         ]),
+         ], [22 * mm, 48 * mm, W - 2 * MARGIN - 70 * mm], accent=FREE)]),
 ]
+
 
 
 def build(path):
@@ -751,22 +665,11 @@ def build(path):
               Spacer(1, 52 * mm)]
     story += [P("This manual introduces every new feature in InkNotes, explains how to use it step by step, "
                 "and describes what happens behind the scenes.", "subtitle"), Spacer(1, 10)]
-    groups = Table([
-        [[Badge("PART A · FREE", FREE, FREE_BG), Spacer(1, 6),
-          P("<b>Works without a Claude API key</b>"), Spacer(1, 3),
-          P("Notebooks, search, backup, PDF import, sharing, audio, transcription, handwriting to text, "
-            "maths, smart ink, focus mode, the review queue, dictation and privacy. 14 features.", "small")],
-         [Badge("PART B · NEEDS API KEY", KEY, KEY_BG), Spacer(1, 6),
-          P("<b>Needs your own Claude API key</b>"), Spacer(1, 3),
-          P("AI study tools powered by Claude: Cornell cues and summaries, flashcards, quizzes, "
-            "Ask my notes and lecture summaries. 5 features.", "small")]]
-    ], colWidths=[cw / 2 - 4, cw / 2 - 4], spaceBefore=0)
-    groups.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, 0), FREE_BG), ("BACKGROUND", (1, 0), (1, 0), KEY_BG),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-        ("TOPPADDING", (0, 0), (-1, -1), 10), ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
-    ]))
+    groups = box([Badge("ALL FEATURES · FREE", FREE, FREE_BG), Spacer(1, 6),
+                  P("<b>Everything runs in the app, without an account or API key</b>"), Spacer(1, 3),
+                  P("Notebooks, search, backup, PDF import, sharing, audio, transcription, handwriting to text, "
+                    "maths, smart ink, focus mode, the review queue, dictation, privacy and flashcard review. "
+                    "15 features.", "small")], FREE_BG, FREE)
     story += [groups, Spacer(1, 30 * mm),
               P("Edition: December 2026. Applies to the InkNotes debug build from the "
                 "<i>claude/android-notes-media-canvas-x026m5</i> branch.", "small"),
@@ -781,11 +684,9 @@ def build(path):
 
     # ---------------------------------------------------------------- overview
     story += [heading("Before you start", 0, S["part"]), Spacer(1, 8),
-              P("InkNotes features fall into two groups. <b>Part A</b> features are built into the app and "
-                "cost nothing to use. Most work completely offline; a few need a connection once to download a "
-                "model. <b>Part B</b> features send your note to Claude, an AI model made by Anthropic, using "
-                "an API key that you create and pay for yourself. The table below shows every feature at a "
-                "glance."), Spacer(1, 10)]
+              P("Every InkNotes feature is built into the app and costs nothing to use. You don’t need an "
+                "account or an API key. Most features work completely offline; a few need a connection once to "
+                "download a model. The table below shows every feature at a glance."), Spacer(1, 10)]
     rows = [["", "Feature", "Where to find it", "Internet?"]]
     overview_free = [
         ("A1", "Bookshelf, notebooks, tags, favourites", "Home bookshelf and tabs", "No"),
@@ -802,33 +703,20 @@ def build(path):
         ("A12", "Today review queue", "Home → Today", "No"),
         ("A13", "Dictation (speech to text)", "Text bar → microphone", "Phone-dependent"),
         ("A14", "Passwords, encryption, hidden shelf", "Long-press a book; Home ⋮", "No"),
+        ("A15", "Review flashcards", "Note ⋮; Home ⋮; Today", "No"),
     ]
-    overview_key = [
-        ("B1", "Cornell cues and summary", "Note → Study", "Yes"),
-        ("B2", "Make flashcards (reviewing is free)", "Note → Study", "Yes"),
-        ("B3", "Quiz me", "Note → Study", "Yes"),
-        ("B4", "Ask my notes", "Home → Ask my notes", "Yes"),
-        ("B5", "Transcribe and summarise lecture", "Note → Study", "Yes"),
-    ]
-    rows += [["<font color='#1E7A4F'><b>Part A — Free, no API key</b></font>", "", "", ""]]
     rows += [list(r) for r in overview_free]
-    rows += [["<font color='#6B3FA0'><b>Part B — Needs a Claude API key</b></font>", "", "", ""]]
-    rows += [list(r) for r in overview_key]
     t = table(rows, [12 * mm, 62 * mm, 66 * mm, cw - 140 * mm])
-    t.setStyle(TableStyle([
-        ("SPAN", (0, 1), (-1, 1)), ("BACKGROUND", (0, 1), (-1, 1), FREE_BG),
-        ("SPAN", (0, 14), (-1, 14)), ("BACKGROUND", (0, 14), (-1, 14), KEY_BG),
-    ]))
     story += [t, Spacer(1, 4),
               P("* Transcription runs on the phone, but Android may need to download the speech model for your "
                 "language the first time.", "small"), Spacer(1, 12)]
     story += [P("Finding your way around", "h2")] + bullets([
         "<b>Home bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
-        "The toolbar has Search, New notebook, Today and Ask my notes; the ⋮ menu has Review flashcards, "
-        "Claude API key, Import…, backup and Theme.",
+        "The toolbar has Search, New notebook and Today; the ⋮ menu has Import…, backup, the hidden shelf "
+        "and Theme (and Review flashcards when you have some).",
         "<b>Getting back home</b>: from any list or notebook, tap the <b>house</b> button in the top bar or the "
         "<b>Home</b> tab. Inside a notebook the top bar is tinted in the notebook’s colour.",
-        "<b>Note editor</b>: the toolbar has Undo, Redo, the microphone, the focus timer and Study. Tools "
+        "<b>Note editor</b>: the toolbar has Undo, Redo, the microphone and the focus timer. Tools "
         "(pen, highlighter, eraser, text, lasso, shapes, pictures) are along the tool bar; everything else is "
         "in the ⋮ menu.",
         "<b>Lasso → Smart</b>: select ink with the lasso tool, then tap Smart for handwriting, maths and smart-ink "
@@ -845,75 +733,15 @@ def build(path):
                     [32 * mm, 70 * mm, cw - 102 * mm])]
 
     # ---------------------------------------------------------------- Part A
-    story += [PageBreak(), heading("Part A — Free features (no API key)", 0, S["part"],
-                                   "Part A — Free features (no API key)"), Spacer(1, 6),
-              box([P("Everything in this part is built into InkNotes and runs on your phone. You don’t need an "
-                     "account, a subscription or a Claude API key. Your notes stay on your device unless you "
+    story += [PageBreak(), heading("Features", 0, S["part"], "Features"), Spacer(1, 6),
+              box([P("Everything here is built into InkNotes and runs on your phone. You don’t need an "
+                     "account, a subscription or an API key. Your notes stay on your device unless you "
                      "choose to back them up or share them.")], FREE_BG, FREE), Spacer(1, 14)]
     feature_list(story, FREE_FEATURES)
 
-    # ---------------------------------------------------------------- Part B
-    story += [PageBreak(), heading("Part B — AI study tools (need a Claude API key)", 0, S["part"],
-                                   "Part B — AI study tools (need a Claude API key)"), Spacer(1, 6),
-              box([P("These features use <b>Claude</b>, an AI model made by Anthropic. They need an internet "
-                     "connection and <b>your own Claude API key</b>. Without a key the Study menu and Ask my "
-                     "notes still appear, but they ask you to add a key before they can run.")], KEY_BG, KEY),
-              Spacer(1, 14)]
-
-    story += [KeepTogether([heading("B0&nbsp;&nbsp;Setting up your Claude API key", 1, S["h1"],
-                                    "B0  Setting up your Claude API key"),
-                            P("An API key is a private password that lets the app use Claude on your behalf. "
-                              "Usage is billed to your Anthropic account, not through InkNotes.")])]
-    story += [P("Getting and adding a key", "h2")] + steps([
-        "On any computer or phone, go to <b>console.anthropic.com</b>, sign up or sign in, and add a payment "
-        "method or credits under Billing.",
-        "Open <b>API Keys</b>, choose <b>Create Key</b>, name it (e.g. <i>InkNotes</i>) and copy it. It "
-        "starts with <i>sk-ant-</i>.",
-        "In InkNotes, open home ⋮ → <b>Claude API key</b> (or <b>Study → Claude API key</b> in a note), paste "
-        "the key and tap <b>Save</b>. If you start any study tool without a key, this window opens by itself.",
-        "To stop using AI features, open the same window and tap <b>Remove key</b>. You can also delete the "
-        "key at console.anthropic.com at any time.",
-    ])
-    story += [P("What is sent, and what it costs", "h2")] + bullets([
-        "When you use a Part B feature, the app sends the material that feature needs directly from your phone "
-        "to Anthropic’s API: pictures of the note’s pages (up to 24), the imported PDF if it is under 15 MB and "
-        "300 pages, and the note’s text, handwriting reading and transcripts. <b>Ask my notes</b> sends text "
-        "only. Audio is never sent.",
-        "Nothing is sent until you tap a Study action or Ask. Part A features never contact Anthropic.",
-        "Your key is stored only on this phone, inside the app’s private storage. It is not included in "
-        "backups or shared files.",
-        "You pay Anthropic per request, based on how much is sent and returned, so a note with many pages "
-        "costs more than a short one. See current prices, check your usage and set a monthly spending limit "
-        "in the Anthropic console.",
-        "If Claude declines a request, the API automatically tries another Claude model before reporting an "
-        "error.",
-    ])
-    story += [Spacer(1, 14)]
-    feature_list(story, KEY_FEATURES)
-
     # ---------------------------------------------------------------- troubleshooting
     story += [PageBreak(), heading("Troubleshooting", 0, S["part"]), Spacer(1, 8),
-              P("Messages from the AI study tools (Part B)", "h2"),
-              table([["Message", "What to do"],
-                     ["Your Claude API key is missing or wasn’t accepted",
-                      "Open Claude API key and paste the key again. Make sure it hasn’t been deleted in the "
-                      "Anthropic console."],
-                     ["This API key isn’t allowed to use this model",
-                      "Your Anthropic account or workspace doesn’t have access to the model. Check the account’s "
-                      "plan and workspace limits."],
-                     ["Too many requests for your API key right now",
-                      "You hit a rate limit. Wait a minute and try again."],
-                     ["Claude is busy right now", "Temporary overload at Anthropic. Try again shortly."],
-                     ["Couldn’t reach Claude", "Check Wi-Fi or mobile data."],
-                     ["This note is too big to send in one go",
-                      "Split the note, or use the tool on a shorter note."],
-                     ["The answer was too long and got cut off", "Try a shorter note."],
-                     ["Claude declined to help with this note",
-                      "Claude won’t process some content. Edit the note or try a different one."],
-                     ["This note is empty", "Write or import something first."],
-                     ["Nothing to fill in", "Every Cornell page with notes already has cues and a summary."]],
-                    [70 * mm, cw - 70 * mm], accent=KEY),
-              Spacer(1, 12), P("Free features (Part A)", "h2"),
+              P("Common problems", "h2"),
               table([["Problem", "What to do"],
                      ["Couldn’t download handwriting recognition",
                       "Connect to the internet (Wi-Fi for background reading) and try Smart again."],

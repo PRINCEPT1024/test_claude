@@ -11,5 +11,11 @@ class InkNotesApp : Application() {
         ThemeSettings.apply(this)
         // Passwords are asked again whenever the app comes back from the background.
         Vault.watch(this)
+        // The AI study tools are gone: forget any Claude API key an earlier version saved.
+        runCatching { deleteSharedPreferences(LEGACY_AI_PREFS) }
+    }
+
+    private companion object {
+        const val LEGACY_AI_PREFS = "ai"
     }
 }

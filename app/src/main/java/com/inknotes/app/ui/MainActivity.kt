@@ -43,7 +43,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
-import com.inknotes.app.ai.StudyTools
 import com.inknotes.app.model.Srs
 import com.inknotes.app.data.AutoBackup
 import com.inknotes.app.data.NoteRepository
@@ -211,15 +210,19 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ loading
 
+    /** Flashcards made with earlier versions: "Review flashcards" shows only while there are some. */
+    private var hasCards = false
+
     private fun refresh() {
         lifecycleScope.launch {
-            val (n, lib) = withContext(repo.dispatcher) {
+            val (n, lib, cards) = withContext(repo.dispatcher) {
                 val all = repo.listNotes()
                 repo.updateLibrary { it.prune(all.map { s -> s.id }.toSet()) }
-                all to Library.fromJson(repo.library().toJson())
+                Triple(all, Library.fromJson(repo.library().toJson()), repo.deck().all.isNotEmpty())
             }
             notes = n
             library = lib
+            if (cards != hasCards) { hasCards = cards; invalidateOptionsMenu() }
             if (folderId != null && library.folder(folderId) == null) folderId = null
             // Back from the background: the hidden shelf and protected notebooks are locked again.
             if (hiddenView && !Vault.hiddenShelf) hiddenView = false
@@ -1181,6 +1184,7 @@ class MainActivity : AppCompatActivity() {
         menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME || hiddenView
         menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
         menu.findItem(R.id.action_hidden_password)?.isVisible = hiddenView && library.hiddenShelfLock != null
+        menu.findItem(R.id.action_review)?.isVisible = hasCards
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -1195,10 +1199,8 @@ class MainActivity : AppCompatActivity() {
                 showFolderDialog(null, parent)
             }
             R.id.action_import_pdf -> showImportDialog()
-            R.id.action_ask -> StudyDialogs.ask(this, StudyTools(this, repo)) { id -> startActivity(EditorActivity.intent(this, id)) }
             R.id.action_review -> reviewDueCards()
             R.id.action_today -> showToday()
-            R.id.action_ai_key -> StudyDialogs.apiKey(this)
             R.id.action_backup -> createBackup.launch(backupFileName())
             R.id.action_auto_backup -> showAutoBackupDialog()
             R.id.action_restore -> openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))

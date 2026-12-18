@@ -40,7 +40,7 @@ SEV = {
 
 W, H = A4
 MARGIN = 20 * mm
-REPORT_DATE = "17 December 2026"
+REPORT_DATE = "18 December 2026"
 COMMIT = "85e6eaf"
 
 base = ParagraphStyle("base", fontName="Sans", fontSize=9.6, leading=14, textColor=INK)
@@ -261,9 +261,10 @@ story += [Spacer(1, 38 * mm),
 story.append(table([
     ["Item", "Value"],
     ["App", "InkNotes (package <font face='Mono'>com.inknotes.app</font>), version 1.0 (versionCode 1)"],
-    ["Code audited", "Branch claude/android-notes-media-canvas-x026m5, commit %s (about 21,400 lines of Kotlin, 71 source files)" % COMMIT],
+    ["Code audited", "Branch claude/android-notes-media-canvas-x026m5, commit %s. Updated after the AI study tools "
+                     "(Claude API) were removed." % COMMIT],
     ["Report date", REPORT_DATE],
-    ["Overall verdict", "<b>Not ready to submit yet, but close.</b> 7 blockers and 7 high-priority items to fix first. "
+    ["Overall verdict", "<b>Not ready to submit yet, but close.</b> 6 blockers and 6 high-priority items to fix first. "
                         "The app has no fundamental problem that would stop it being accepted."],
 ], [0.24, 0.76]))
 story += [Spacer(1, 10 * mm),
@@ -282,11 +283,11 @@ story += [toc, PageBreak()]
 story.append(H1("1. The short answer"))
 story += [
     P("<b>No, InkNotes should not be submitted to the Play Store today.</b> It is well built and its "
-      "privacy design is better than most note apps: there are no ads, no analytics, no accounts and no "
-      "server, and protected notes are encrypted. But Google's technical rules and a few required "
+      "privacy design is better than most note apps: there are no ads, no analytics, no accounts, no "
+      "server and no AI service, and protected notes are encrypted. But Google's technical rules and a few required "
       "documents are not yet in place. Some of these would get the upload rejected straight away, such "
       "as the target API level and the missing release signing. Others would get the app rejected or "
-      "removed at review, such as the missing privacy policy and AI reporting."),
+      "removed at review, such as the missing privacy policy."),
     Spacer(1, 4),
     P("The good news: every item below is fixable. Most are small code or configuration changes, and "
       "the rest are forms and documents you fill in once. A realistic timeline is:"),
@@ -309,26 +310,22 @@ story.append(table([
      "Create an upload key, sign a release App Bundle (.aab), and enrol in Play App Signing."],
     ["B4", "No privacy policy exists.",
      "Write and host one, put the URL in Play Console, and link it inside the app."],
-    ["B5", "The Data safety form needs to be filled in accurately (AI, ML Kit).",
+    ["B5", "The Data safety form needs to be filled in accurately (ML Kit diagnostics).",
      "Use the draft answers in section 6."],
-    ["B6", "AI study tools have no in-app way to report offensive AI output.",
-     "Add a “Report this answer” action to every AI result."],
-    ["B7", "The microphone foreground service needs a Play Console declaration and video.",
+    ["B6", "The microphone foreground service needs a Play Console declaration and video.",
      "Record a short video of starting a recording; declare it under App content."],
 ], [0.06, 0.52, 0.42]))
 story.append(Spacer(1, 6))
 story.append(H2("High priority: fix before launch"))
 story.append(table([
     ["#", "Problem"],
-    ["H1", "Claude API key stored unencrypted and included in Android's cloud backup. The app also tells "
-           "users the key is “kept only on this phone”, which isn't true while backup is on."],
-    ["H2", "No backup rules. Android Auto Backup and device-to-device transfer copy all app data, including "
-           "temporary decrypted files and the key."],
-    ["H3", "Password key derivation (PBKDF2, 60,000 rounds) is below current guidance (600,000)."],
-    ["H4", "Code shrinking (R8) is off, so the app is bigger than it needs to be (28.6 MB bundle)."],
-    ["H5", "The release build has never been run on a real device; there is no device test matrix."],
-    ["H6", "Android lint reports 4 errors and 69 warnings."],
-    ["H7", "Out-of-date libraries: the Anthropic SDK (3.16.0 → 3.24.0), ML Kit and AndroidX."],
+    ["H1", "No backup rules. Android Auto Backup and device-to-device transfer copy all app data, including "
+           "the clipboard picture stash."],
+    ["H2", "Password key derivation (PBKDF2, 60,000 rounds) is below current guidance (600,000)."],
+    ["H3", "Code shrinking (R8) is off, so the app is bigger than it needs to be (16.4 MB bundle)."],
+    ["H4", "The release build has never been run on a real device; there is no device test matrix."],
+    ["H5", "Android lint reported 4 errors and 69 warnings."],
+    ["H6", "Out-of-date libraries: ML Kit and AndroidX."],
 ], [0.06, 0.94]))
 story.append(PageBreak())
 
@@ -336,19 +333,19 @@ story.append(PageBreak())
 story.append(H1("2. What was checked and how"))
 story.append(P("The audit looked at the app the way Google's review systems and a security reviewer would:"))
 story += bullets([
-    "<b>Source code review</b> of all 71 Kotlin files, with extra attention to anything that touches user data: "
-    "storage, encryption, backup and restore, sharing, the AI client, recording, dictation and handwriting "
-    "recognition.",
+    "<b>Source code review</b> of all Kotlin source files, with extra attention to anything that touches user "
+    "data: storage, encryption, backup and restore, sharing, recording, dictation and handwriting recognition. "
+    "The AI study tools and the Anthropic SDK were reviewed first and have since been removed from the app.",
     "<b>The final (merged) manifest</b> of the built app. This shows every permission and component, "
     "including those added by libraries.",
     "<b>Android lint</b>, Google's static checker: 4 errors and 69 warnings.",
-    "<b>A release App Bundle build</b> (<font face='Mono'>bundleRelease</font>). It builds, unsigned, at 28.6 MB.",
+    "<b>A release App Bundle build</b> (<font face='Mono'>bundleRelease</font>). It builds, unsigned, at "
+    "16.4 MB (28.6 MB before the AI SDK was removed).",
     "<b>Native library inspection</b> for the 16 KB page-size requirement. The ELF LOAD segment alignment "
     "of <font face='Mono'>libdigitalink.so</font> was read on 64-bit ARM and x86.",
-    "<b>The automated test suite</b>: 134 unit tests, all passing.",
+    "<b>The automated test suite</b>: 131 unit tests, all passing.",
     "<b>Google Play policy</b> as published in December 2026: target API level, 16 KB pages, testing "
-    "requirements for new accounts, AI-generated content, foreground services, Data safety, User Data "
-    "and developer verification.",
+    "requirements for new accounts, foreground services, Data safety, User Data and developer verification.",
 ])
 story.append(Spacer(1, 4))
 story.append(H2("Severity scale"))
@@ -363,8 +360,8 @@ story.append(Spacer(1, 8))
 story.append(H2("What is already done well"))
 story.append(good(
     "These points were checked and are fine as they are:"
-    "<br/>• <b>Little data leaves the phone.</b> There are no ads, analytics, crash-reporting SDKs, "
-    "accounts or server. There is also no advertising ID: the AD_ID permission is absent from the final manifest."
+    "<br/>• <b>Almost no data leaves the phone.</b> There are no ads, analytics, crash-reporting SDKs, "
+    "AI services, accounts or server. There is also no advertising ID: the AD_ID permission is absent from the final manifest."
     "<br/>• <b>Protected and hidden notes are encrypted</b> with AES-256-GCM, using a separate key per note "
     "that is wrapped by a key derived from the password. Files are authenticated, so tampering, truncation "
     "and swapping are detected. Wrong passwords never decrypt anything."
@@ -379,8 +376,7 @@ story.append(good(
     "<br/>• <b>The editor sets FLAG_SECURE</b> for protected and hidden notes, so they stay out of "
     "screenshots and the recent-apps preview."
     "<br/>• <b>The web page export escapes all text</b>, so there is no script injection from note titles."
-    "<br/>• <b>The AI key dialog explains clearly</b> that page pictures and text are sent to Anthropic "
-    "and billed to the user's own account."
+
     "<br/>• <b>The app already handles Android 15+ layout changes</b>: edge-to-edge drawing with insets, "
     "and the new back-gesture API (OnBackPressedDispatcher)."))
 story.append(PageBreak())
@@ -434,8 +430,8 @@ story += finding(
     "2 hours.", "app/build.gradle.kts, .github/workflows/android.yml")
 story += finding(
     "B4", "BLOCKER", "No privacy policy",
-    "The app records audio, stores personal notes, and sends note content to Anthropic when an AI tool is "
-    "used. ML Kit also sends diagnostics to Google. There is no privacy policy, and nothing in the app links to one.",
+    "The app records audio and stores personal notes, and ML Kit sends diagnostics to Google. There is no "
+    "privacy policy, and nothing in the app links to one.",
     "Google Play's User Data policy requires a privacy policy for every app that handles personal or "
     "sensitive data, and InkNotes asks for the microphone. The link must be entered in Play Console "
     "<b>and</b> be available inside the app. The page must be public, not a PDF download, not "
@@ -449,9 +445,8 @@ story += finding(
 story += finding(
     "B5", "BLOCKER", "Data safety form",
     "Play requires every app to complete the Data safety form, and the answers must match what the app "
-    "and its libraries actually do. InkNotes itself collects nothing, but two features send data off the phone:"
-    "<br/>(a) when a study tool is used, note text, page images and PDFs go to Anthropic;"
-    "<br/>(b) ML Kit sends device information and the configured handwriting languages to Google for "
+    "and its libraries actually do. InkNotes itself collects nothing. The one thing that leaves the phone "
+    "automatically: ML Kit sends device information and the configured handwriting languages to Google for "
     "diagnostics.",
     "If the form doesn't match what the app does, it is a policy violation. It can lead to rejection, "
     "the app being removed, or a warning on the store listing.",
@@ -459,22 +454,7 @@ story += finding(
     "in the form, because Google updates it per SDK version.",
     "1 hour.")
 story += finding(
-    "B6", "BLOCKER", "AI-generated content needs an in-app report button",
-    "The study tools (flashcards, quizzes, Cornell cues, lecture summaries and “Ask my notes”) "
-    "show text generated by Claude. There is no way to report or flag a bad answer inside the app.",
-    "Google Play's <b>AI-Generated Content policy</b> requires apps that generate content with AI to let "
-    "users <b>report or flag offensive AI output without leaving the app</b>, and to use those reports "
-    "to improve safety. “Ask my notes” in particular works like a chatbot, so reviewers are likely to "
-    "treat the app as in scope.",
-    ["1. Add a “Report this answer” action (a flag icon or overflow item) on every AI result dialog.",
-     "2. Let the user pick a reason (offensive, harmful, wrong) and add an optional comment. Send it "
-     "with the answer text to you, for example through a pre-filled email using ACTION_SENDTO or a "
-     "simple form endpoint, after the user confirms.",
-     "3. Say in the privacy policy that reports send the reported text to you.",
-     "4. Keep the existing safety behaviour, which shows Claude's refusals as refusals."],
-    "Half a day.", "ui/StudyDialogs.kt, ai/StudyTools.kt")
-story += finding(
-    "B7", "BLOCKER", "Foreground service declaration (microphone)",
+    "B6", "BLOCKER", "Foreground service declaration (microphone)",
     "RecordingService is a foreground service of type <font face='Mono'>microphone</font>, so lecture "
     "recording keeps going with the screen off.",
     "For apps targeting Android 14+, Play Console asks you to declare each foreground service type, "
@@ -493,32 +473,16 @@ story.append(PageBreak())
 # ------------------------------------------------------------------ 4 high
 story.append(H1("4. High-priority findings"))
 story += finding(
-    "H1", "HIGH", "API key stored unencrypted and included in cloud backup",
-    "The user's Claude API key is saved in plain text in SharedPreferences (file "
-    "<font face='Mono'>study</font>, key <font face='Mono'>api_key</font>). The manifest has "
-    "<font face='Mono'>allowBackup=\"true\"</font> and no backup rules, so Android's Auto Backup copies "
-    "it to the user's Google Drive and to new phones. The key dialog says “The key is kept only on this phone.”",
-    "The API key is a billing credential. A rooted phone, a forensic copy, or a restored backup on another "
-    "device exposes it. The in-app statement is also inaccurate, and Play treats misleading privacy "
-    "statements as a User Data policy issue.",
-    ["1. Exclude the <font face='Mono'>study</font> preferences from backup (see H2).",
-     "2. Encrypt the key at rest with an <b>Android Keystore</b> AES-GCM key: generate it once, store only "
-     "ciphertext in prefs, and decrypt when a request is made. The Keystore key never leaves the device's "
-     "secure hardware.",
-     "3. Keep the sentence “kept only on this phone” only once both are done."],
-    "Half a day.", "ai/StudyTools.kt (apiKey/setApiKey), AndroidManifest.xml")
-story += finding(
-    "H2", "HIGH", "No backup and device-transfer rules",
+    "H1", "HIGH", "No backup and device-transfer rules",
     "Android Auto Backup (cloud) and device-to-device transfer copy the app's files and preferences. "
-    "Without rules, that includes the plain-text API key and the temporary decrypted folder "
-    "<font face='Mono'>cache/plain</font>. Cache is excluded by Android, but the clipboard picture stash "
-    "lives in <font face='Mono'>files/clipboard</font> and is included. Cloud backup also stops silently "
+    "The temporary decrypted folder <font face='Mono'>cache/plain</font> is safe, because Android never "
+    "backs up the cache, but the clipboard picture stash lives in <font face='Mono'>files/clipboard</font> "
+    "and is included. A picture copied from a protected note could end up in the backup unencrypted. Cloud backup also stops silently "
     "once app data passes 25 MB, which is easy with PDFs and recordings.",
     "Plain copies of private data can end up in places the user didn't expect. Protected notes are "
     "encrypted, so they stay safe, but their encryption only helps if nothing else leaks.",
     "Add <font face='Mono'>android:dataExtractionRules=\"@xml/data_extraction_rules\"</font> for Android 12+ and "
     "<font face='Mono'>android:fullBackupContent=\"@xml/backup_rules\"</font> for Android 8–11. Exclude:"
-    "<br/>• <font face='Mono'>sharedpref/study.xml</font> (the API key);"
     "<br/>• <font face='Mono'>file/clipboard/</font>;"
     "<br/>• <font face='Mono'>file/restore-tmp/</font>."
     "<br/>Decide whether to keep note files in the cloud backup. The app's own daily backup to a file "
@@ -526,7 +490,7 @@ story += finding(
     "Backup and keep only settings. Explain the choice in the privacy policy.",
     "2 hours.", "AndroidManifest.xml, res/xml/")
 story += finding(
-    "H3", "HIGH", "Password stretching is weaker than current guidance",
+    "H2", "HIGH", "Password stretching is weaker than current guidance",
     "Passwords are turned into keys with PBKDF2-HMAC-SHA256 at <b>60,000 iterations</b> "
     "(<font face='Mono'>Lock.ITERATIONS</font>). The stored verifier lets an attacker who copies the files "
     "test guesses offline at that cost. There is no limit on wrong tries in the app; that matters less, "
@@ -541,21 +505,20 @@ story += finding(
      "repeated wrong attempts."],
     "Half a day.", "model/Library.kt (Lock), ui/PasswordDialogs.kt")
 story += finding(
-    "H4", "HIGH", "Code shrinking (R8) is turned off",
-    "<font face='Mono'>isMinifyEnabled = false</font> for release. The unsigned release bundle is 28.6 MB. "
-    "Most of it is the Anthropic SDK's dependencies (Jackson, OkHttp, Kotlin reflection) and ML Kit's "
-    "native code for 4 CPU types.",
+    "H3", "HIGH", "Code shrinking (R8) is turned off",
+    "<font face='Mono'>isMinifyEnabled = false</font> for release. The unsigned release bundle is 16.4 MB, "
+    "down from 28.6 MB now that the Anthropic SDK is gone. Most of what is left is ML Kit's native code for "
+    "4 CPU types.",
     "A smaller download means more installs and fewer uninstalls on low-storage phones. R8 also removes "
     "unused code, which shrinks what an attacker can reverse-engineer. The App Bundle already gives each "
     "phone only its own CPU's native code.",
     "Turn on <font face='Mono'>isMinifyEnabled = true</font> and "
-    "<font face='Mono'>isShrinkResources = true</font>. Add keep rules for the Anthropic SDK (Jackson "
-    "models and Kotlin metadata) and test every AI tool on the <b>release</b> build, because missing "
-    "rules usually show up as JSON errors when the app runs. If it gets complicated, shipping without R8 "
-    "is allowed; this is optimisation, not a rule.",
+    "<font face='Mono'>isShrinkResources = true</font>, then test the <b>release</b> build: handwriting "
+    "recognition, backup and restore, and encrypted notes. With the AI SDK gone, few or no extra keep rules "
+    "should be needed. If it gets complicated, shipping without R8 is allowed; this is optimisation, not a rule.",
     "Half a day plus testing.", "app/build.gradle.kts, app/proguard-rules.pro")
 story += finding(
-    "H5", "HIGH", "Release build not tested on real devices",
+    "H4", "HIGH", "Release build not tested on real devices",
     "All testing so far has used unit tests, Robolectric and debug builds. The release build has never "
     "been installed on a phone.",
     "Play's pre-launch report and Android vitals judge the app on crashes and ANRs (“app not "
@@ -568,12 +531,12 @@ story += finding(
     "<br/>• one low-memory phone;"
     "<br/>• the Android Studio emulator with 16 KB pages."
     "<br/>Cover: create, edit and draw; import a PDF; record and transcribe; handwriting recognition; "
-    "lock, encrypt, change and remove passwords; hidden shelf; backup and restore; every AI tool; the "
+    "lock, encrypt, change and remove passwords; hidden shelf; backup and restore; flashcard review; the "
     "focus timer across a reboot. Also read the Play <b>pre-launch report</b> after your first "
     "internal-testing upload.",
     "1–2 days.")
 story += finding(
-    "H6", "HIGH", "Lint errors",
+    "H5", "HIGH", "Lint errors",
     "Lint found <b>4 errors</b>:"
     "<br/>• 2 × MissingPermission in <font face='Mono'>FocusTimer.kt:186, 211</font>: "
     "<font face='Mono'>notify()</font> without a permission check. It is wrapped in runCatching, so it "
@@ -592,13 +555,11 @@ story += finding(
     "allocations out of the drawing methods. Add a monochrome layer to the adaptive icon.",
     "Half a day.")
 story += finding(
-    "H7", "HIGH", "Outdated libraries",
-    "The Anthropic Java SDK is 3.16.0 (latest is 3.24.0). ML Kit digital ink is 18.1.0 (latest is "
-    "19.0.0; see B2). Lint lists 9 outdated AndroidX and Material libraries. The AI model name is fixed in code.",
-    "Updates bring security fixes and API compatibility. If a fixed model name is retired by Anthropic, "
-    "every AI tool would stop working until you release an update.",
-    "Update the libraries, rebuild and re-test. Plan to check the model name with each release. Or add "
-    "a fallback: if the API says the model isn't found, retry with a newer default model.",
+    "H6", "HIGH", "Outdated libraries",
+    "ML Kit digital ink is 18.1.0 (latest is 19.0.0; see B2). Lint lists 9 outdated AndroidX and Material "
+    "libraries.",
+    "Updates bring security fixes and compatibility with new Android versions.",
+    "Update the libraries, rebuild and re-test.",
     "2 hours.")
 story.append(PageBreak())
 
@@ -641,26 +602,13 @@ story += finding(
     "(<font face='Mono'>ACTION_REQUEST_SCHEDULE_EXACT_ALARM</font>).",
     "1 hour.", "focus/FocusTimer.kt")
 story += finding(
-    "M5", "MEDIUM", "Target audience, children and AI terms",
-    "The app's study tools are aimed at students. Using them requires an Anthropic API account and key, "
-    "which come with Anthropic's own terms and age requirements.",
-    "If you pick an under-13 age group in Play Console, the <b>Families policy</b> applies. It brings "
-    "extra rules on AI, SDKs, ads and disclosures. It is also hard for a child to legitimately hold their "
-    "own API key.",
-    "Set the target audience to <b>13+</b>, or 16+/18+ to keep things simplest. Don't select under-13 "
-    "groups, and don't use child-directed store art. Check Anthropic's current terms for the minimum "
-    "account age and mention it in the key dialog.",
+    "M5", "MEDIUM", "Target audience and children",
+    "The app suits students, and some of them may be under 13.",
+    "If you pick an under-13 age group in Play Console, the <b>Families policy</b> applies. It brings extra "
+    "rules on SDKs (only Families-certified ones), ads and disclosures, and a stricter review.",
+    "Set the target audience to <b>13+</b> unless you deliberately want to join the Families programme. "
+    "Don't use child-directed store art.",
     "Form only.")
-story += finding(
-    "M6", "MEDIUM", "Reviewer access to the AI features",
-    "The AI tools only work with an API key. Play reviewers may try them.",
-    "If reviewers can't reach a feature shown in the listing, they may reject the app for broken "
-    "functionality or ask for access.",
-    "In Play Console → App content → App access, explain how to try the AI tools. Either give a "
-    "temporary API key with a low monthly spending limit, set in Anthropic's Console, and revoke it "
-    "after review, or state that the features need the user's own key and that everything else works "
-    "without one.",
-    "15 minutes.")
 story += finding(
     "L1", "LOW", "App name and trademark check",
     "The name “InkNotes” is generic and may already be used on Play or trademarked.",
@@ -689,12 +637,11 @@ story += finding(
     "None.")
 story += finding(
     "L4", "LOW", "Explicitly declare INTERNET",
-    "The INTERNET and ACCESS_NETWORK_STATE permissions reach the final manifest only through libraries "
-    "(the Anthropic SDK and ML Kit).",
-    "It works, but it is fragile if a library changes, and it is less clear to reviewers.",
-    "Add <font face='Mono'>&lt;uses-permission android:name=\"android.permission.INTERNET\" /&gt;</font> "
-    "to the app's own manifest.",
-    "5 minutes.")
+    "INTERNET used to reach the final manifest only through libraries.",
+    "It worked, but it was fragile if a library changed, and less clear to reviewers.",
+    "<b>Done.</b> The app's own manifest now declares INTERNET, which is needed to download the "
+    "handwriting model.",
+    "None.")
 story.append(PageBreak())
 
 # ------------------------------------------------------------------ permissions & data
@@ -703,11 +650,11 @@ story.append(H2("Permissions in the final app"))
 story.append(table([
     ["Permission", "Why InkNotes needs it", "Play requirement"],
     ["RECORD_AUDIO", "Lecture recording linked to ink; dictation.", "Runtime prompt (done). Privacy policy must mention audio."],
-    ["FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE", "Recording continues with the screen off.", "Foreground service declaration and video (B7)."],
+    ["FOREGROUND_SERVICE, FOREGROUND_SERVICE_MICROPHONE", "Recording continues with the screen off.", "Foreground service declaration and video (B6)."],
     ["POST_NOTIFICATIONS", "Recording, focus timer and review reminders.", "Runtime prompt on Android 13+ (done)."],
     ["SCHEDULE_EXACT_ALARM", "Focus timer rings on time.", "No declaration; user-granted on Android 14+ (M4)."],
     ["RECEIVE_BOOT_COMPLETED", "Restore the focus timer and reminders after a restart.", "None."],
-    ["INTERNET, ACCESS_NETWORK_STATE", "AI study tools; handwriting model download.", "None (L4: declare explicitly)."],
+    ["INTERNET, ACCESS_NETWORK_STATE", "Handwriting model download (ML Kit).", "None."],
     ["WAKE_LOCK", "Added by WorkManager (daily backup).", "None."],
 ], [0.3, 0.38, 0.32]))
 story.append(Spacer(1, 4))
@@ -717,8 +664,7 @@ story.append(P("There is no location, contacts, camera, storage, phone, SMS, acc
 story.append(H2("Where data goes"))
 story.append(table([
     ["Data", "Leaves the phone?", "Where to / when"],
-    ["Notes, ink, pictures, PDFs, recordings", "No, except as below", "Stored privately in the app; protected notes are encrypted."],
-    ["Note text, page images, PDFs", "Yes, only when the user runs a study tool", "Anthropic API (HTTPS), with the user's own key."],
+    ["Notes, ink, pictures, PDFs, recordings, flashcards", "No", "Stored privately in the app; protected notes are encrypted."],
     ["Device model, OS version, handwriting languages", "Yes, automatically", "Google, via ML Kit (diagnostics). Models are also downloaded from Google."],
     ["Dictation audio", "Possibly", "The phone's speech service, often Google (M2). The app itself doesn't send it."],
     ["Backups", "Only where the user chooses", "A file the user picks (for example in Google Drive); protected notes stay encrypted. Also Android Auto Backup (H2)."],
@@ -726,17 +672,15 @@ story.append(table([
 ], [0.3, 0.25, 0.45]))
 story.append(H2("Data safety form: suggested answers"))
 story.append(P("In Play Console go to App content → Data safety. “Collected” means the app sends the data "
-               "off the device, even to another company's service. If a transfer happens only because "
-               "the user asked for it, it counts as collected, not “shared”."))
+               "off the device, even to another company's service (here, Google ML Kit)."))
 story.append(table([
     ["Question / data type", "Suggested answer"],
     ["Does your app collect or share any of the required user data types?", "Yes."],
     ["Is all collected data encrypted in transit?", "Yes (HTTPS)."],
     ["Do you provide a way for users to request deletion?", "No server data is kept by you. Answer per the form's options, "
      "and explain in the privacy policy that data is on the device and how to delete it."],
-    ["App activity → Other user-generated content (note text)", "Collected · Not shared · Optional (only when a study tool is used) · Purpose: App functionality · Not processed ephemerally (Anthropic may keep API data for a limited time; see its policy)."],
-    ["Photos and videos → Photos (page images sent to the AI)", "Collected · Not shared · Optional · App functionality."],
-    ["Files and docs (PDFs sent to the AI)", "Collected · Not shared · Optional · App functionality."],
+    ["App activity, photos, files and docs (notes, pictures, PDFs)", "Not collected: they never leave the phone, "
+     "except when the user shares or backs them up to a place they choose."],
     ["App info and performance → Diagnostics (ML Kit)", "Collected · Not shared · Required (automatic) · Purpose: Analytics. Confirm against Google's “ML Kit Android data disclosure” page."],
     ["Audio → Voice or sound recordings", "Not collected by InkNotes: recordings and transcription stay on the device. Re-check if you ever use a cloud recogniser."],
     ["Personal info, location, contacts, financial, health, messages, device IDs", "Not collected."],
@@ -753,9 +697,6 @@ story += steps([
     "on the device only; the developer runs no server and has no account system.",
     "<b>Encryption.</b> Password-protected and hidden notes are encrypted with AES-256-GCM. Say what isn't "
     "encrypted (titles, dates, author names), and that a forgotten password can't be recovered.",
-    "<b>AI study tools (optional).</b> When the user runs one, the note's text, page images or PDF are sent "
-    "to Anthropic PBC with the user's own API key. Link Anthropic's privacy policy and terms, and say "
-    "that the user's Anthropic account is billed.",
     "<b>Handwriting recognition.</b> Recognition runs on the device with Google ML Kit. ML Kit downloads "
     "language models and sends limited diagnostics, such as device model, OS version and configured "
     "languages, to Google. Link Google's privacy policy.",
@@ -763,16 +704,14 @@ story += steps([
     "Dictation uses the phone's speech recognition service, which may process audio online.",
     "<b>Backups.</b> Backups go to a location the user chooses, and protected notes stay encrypted. Describe "
     "Android's own backup as configured under H2.",
-    "<b>Reports of AI answers.</b> Say what is sent when the user reports one (B6).",
     "<b>Sharing.</b> Data is never sold, and there are no ads or analytics.",
     "<b>Children.</b> The app isn't directed at children under 13.",
-    "<b>Deleting data.</b> Delete notes in the app, clear the app's storage, or uninstall. Remove the API key "
-    "in the AI key dialog.",
+    "<b>Deleting data.</b> Delete notes in the app, clear the app's storage, or uninstall.",
     "<b>Changes</b> to the policy and the date it takes effect.",
 ])
 story.append(Spacer(1, 4))
 story.append(note("If you have users in the EU, UK or California, a policy that is honest about "
-                  "“local only, with optional AI processing by Anthropic and diagnostics by Google ML Kit” "
+                  "“local only, with diagnostics by Google ML Kit” "
                   "covers most of what GDPR and CCPA notices need for an app like this. Because you hold "
                   "no user data, there are no access or deletion requests for you to process. This is not legal advice."))
 
@@ -782,18 +721,17 @@ story.append(table([
     ["Asset", "Requirement", "Tip for InkNotes"],
     ["App name", "Up to 30 characters", "“InkNotes: Handwriting & Study” (after the L1 check)."],
     ["Short description", "Up to 80 characters", "“Handwrite, type, record lectures and study smarter, with private encrypted notebooks.”"],
-    ["Full description", "Up to 4,000 characters", "Features in short groups. Say clearly that the AI tools need the user's own Anthropic API key and are optional."],
+    ["Full description", "Up to 4,000 characters", "Features in short groups. Lead with what is special: handwriting, recordings linked to ink, and private encrypted notebooks."],
     ["App icon", "512 × 512 PNG, 32-bit, up to 1 MB", "Export from the adaptive icon. No badges or text like “free”."],
     ["Feature graphic", "1024 × 500 JPEG or 24-bit PNG", "The bookshelf with a pen-written page in front."],
-    ["Phone screenshots", "2–8; 320–3840 px per side; aspect ratio no more than 2:1", "Bookshelf, handwriting, PDF annotation, recording with transcript, flashcards, encrypted notebook."],
+    ["Phone screenshots", "2–8; 320–3840 px per side; aspect ratio no more than 2:1", "Bookshelf, handwriting, PDF annotation, recording with transcript, focus timer, encrypted notebook."],
     ["Tablet screenshots", "7\" and 10\" sets (needed for tablet featuring)", "Important: stylus users are on tablets."],
     ["Category and tags", "Choose one category", "Productivity (or Education)."],
     ["Contact details", "Email required; website optional", "Use a dedicated support address, not a personal one."],
 ], [0.2, 0.33, 0.47]))
 story.append(Spacer(1, 4))
-story.append(P("Avoid in the listing: words like “best” or “#1”, other apps' names or logos, the "
-               "Anthropic/Claude logo (mentioning “uses Claude by Anthropic” in plain text is fine), "
-               "and claims you can't show, such as “everything encrypted”.", "small"))
+story.append(P("Avoid in the listing: words like “best” or “#1”, other apps' names or logos, AI claims "
+               "(the app has no AI features now), and claims you can't show, such as “everything encrypted”.", "small"))
 story.append(PageBreak())
 
 # ------------------------------------------------------------------ 9 publishing steps
@@ -836,7 +774,7 @@ story.append(P("In <font face='Mono'>app/build.gradle.kts</font>, add a release 
                "those four properties, and set <font face='Mono'>signingConfig</font> on the release build type."))
 story.append(H2("Step 3 · Fix the blockers and build the release"))
 story += steps([
-    "Fix B1–B7 and H1–H7 (section 10 has the order).",
+    "Fix B1–B6 and H1–H6 (section 10 has the order).",
     "Raise <font face='Mono'>versionCode</font> for every upload (1, 2, 3, …). Play rejects a number it has "
     "already seen. <font face='Mono'>versionName</font> is what users see, for example 1.0.0.",
     "Build: <font face='Mono'>./gradlew bundleRelease</font>. The result is "
@@ -858,19 +796,18 @@ story.append(H2("Step 5 · App content (Policy and programs → App content)"))
 story.append(table([
     ["Section", "What to answer for InkNotes"],
     ["Privacy policy", "The URL from B4."],
-    ["App access", "“All functionality is available without special access”, with a note on how to test "
-     "the AI tools (M6). There is no login."],
+    ["App access", "“All functionality is available without special access.” There is no login."],
     ["Ads", "No, the app doesn't contain ads."],
     ["Content rating", "Fill in the IARC questionnaire. Category: Reference, News or Educational (or "
      "Utility/Productivity). No violence, sexual content, gambling or drugs. Users can't interact or share "
-     "content with each other inside the app. Answer the AI/generated content question honestly. The "
-     "expected rating is Everyone or PEGI 3."],
+     "content with each other inside the app. No AI-generated content. The expected rating is Everyone or "
+     "PEGI 3."],
     ["Target audience and content", "13+ (or older); not appealing to children (M5)."],
     ["News app", "No."],
     ["Data safety", "Section 6 answers."],
     ["Government app / Financial features / Health", "No / None / None."],
     ["Advertising ID", "No: the app doesn't use the advertising ID."],
-    ["Foreground service permissions", "Microphone, with description and video (B7)."],
+    ["Foreground service permissions", "Microphone, with description and video (B6)."],
 ], [0.28, 0.72]))
 story.append(H2("Step 6 · Store listing (Grow users → Store presence → Main store listing)"))
 story += steps([
@@ -918,15 +855,15 @@ story.append(PageBreak())
 story.append(H1("10. Recommended order of work"))
 story.append(table([
     ["Order", "Work", "Covers", "Estimate"],
-    ["1", "Upgrade build tools, target API 36, ML Kit 19.0.0, other libraries", "B1, B2, H7", "1 day"],
-    ["2", "Backup rules; Keystore-encrypted API key; fix the dialog wording", "H1, H2", "Half a day"],
-    ["3", "Raise PBKDF2 to about 600k with upgrade on unlock; FLAG_SECURE on the hidden shelf", "H3, M1", "Half a day"],
-    ["4", "“Report this answer” on AI results; in-app privacy policy link", "B6, B4", "Half a day"],
-    ["5", "Fix lint errors and the worst drawing allocations; declare INTERNET", "H6, L4", "Half a day"],
-    ["6", "Release signing, R8 with keep rules, release CI job", "B3, H4", "Half a day to 1 day"],
-    ["7", "Device test matrix on the signed release bundle", "H5", "1–2 days"],
+    ["1", "Upgrade build tools, target API 36, ML Kit 19.0.0, other libraries", "B1, B2, H6", "1 day"],
+    ["2", "Backup and device-transfer rules", "H1", "2 hours"],
+    ["3", "Raise PBKDF2 to about 600k with upgrade on unlock; FLAG_SECURE on the hidden shelf", "H2, M1", "Half a day"],
+    ["4", "In-app privacy policy link", "B4", "1 hour"],
+    ["5", "Fix lint errors and the worst drawing allocations", "H5", "Half a day"],
+    ["6", "Release signing, R8, release CI job", "B3, H3", "Half a day"],
+    ["7", "Device test matrix on the signed release bundle", "H4", "1–2 days"],
     ["8", "Write and host the privacy policy; prepare store assets", "B4, section 8", "1 day"],
-    ["9", "Play Console: account, app, App content, Data safety, FGS video", "B5, B7, M5, M6", "Half a day"],
+    ["9", "Play Console: account, app, App content, Data safety, FGS video", "B5, B6, M5", "Half a day"],
     ["10", "Internal test → closed test (12+ testers, 14 days) → production", "Step 7–8", "2–3 weeks"],
 ], [0.08, 0.55, 0.2, 0.17]))
 story.append(Spacer(1, 6))
@@ -940,13 +877,12 @@ story += checks([
     "targetSdk and compileSdk are 36; the app was tested on Android 16.",
     "ML Kit is 19.0.0 or later; App bundle explorer shows the bundle as 16 KB compatible.",
     "versionCode was raised; the release .aab is signed with the upload key; Play App Signing is on.",
-    "R8 is on (or knowingly off), and every AI tool was tested on the release build.",
-    "Backup rules exclude the API key and the clipboard stash; the API key is encrypted with the Keystore.",
+    "R8 is on (or knowingly off), and the release build was tested.",
+    "Backup rules exclude the clipboard stash.",
     "PBKDF2 has about 600k iterations; FLAG_SECURE covers the hidden shelf.",
     "Lint shows no errors.",
-    "“Report this answer” works on every AI result.",
     "The privacy policy is live, linked in Play Console and inside the app, and matches the Data safety answers.",
-    "The Data safety form is filled in, including Anthropic (user content) and ML Kit (diagnostics).",
+    "The Data safety form is filled in, including ML Kit (diagnostics).",
     "The foreground service (microphone) declaration and video are submitted.",
     "Content rating, target audience (13+), ads (no), advertising ID (no) and app access notes are done.",
     "Store listing is ready: name, descriptions, icon, feature graphic, phone and tablet screenshots, "
@@ -965,8 +901,6 @@ src = [
     ("Meet Google Play's target API level requirement", "https://developer.android.com/google/play/requirements/target-sdk"),
     ("Support 16 KB page sizes", "https://developer.android.com/guide/practices/page-sizes"),
     ("App testing requirements for new personal developer accounts", "https://support.google.com/googleplay/android-developer/answer/14151465"),
-    ("AI-Generated Content policy", "https://support.google.com/googleplay/android-developer/answer/13985936"),
-    ("Understanding Google Play's AI-Generated Content policy", "https://support.google.com/googleplay/android-developer/answer/14094294"),
     ("Foreground service and full-screen intent requirements", "https://support.google.com/googleplay/android-developer/answer/13392821"),
     ("Declare foreground services and request permissions", "https://developer.android.com/develop/background-work/services/fgs/declare"),
     ("ML Kit Android data disclosure", "https://developers.google.com/ml-kit/android-data-disclosure"),
@@ -980,9 +914,10 @@ src = [
 story.append(table([["Page", "URL"]] + [[t, '<link href="%s"><font color="#1F5FA8">%s</font></link>' % (u, u)] for t, u in src],
                    [0.42, 0.58]))
 story.append(Spacer(1, 6))
-story.append(P("Measured on this codebase: lint 4 errors and 69 warnings; unsigned release bundle 28.6 MB; "
+story.append(P("Measured on this codebase: lint 4 errors and 69 warnings; unsigned release bundle 16.4 MB "
+               "(28.6 MB with the AI SDK); "
                "<font face='Mono'>libdigitalink.so</font> 18.1.0 LOAD alignment 0x1000 (4 KB), and 19.0.0 "
-               "alignment 0x4000 (16 KB); 134 unit tests passing at commit %s." % COMMIT, "small"))
+               "alignment 0x4000 (16 KB); 131 unit tests passing after the AI removal.", "small"))
 
 
 def build(path):
