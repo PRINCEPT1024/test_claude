@@ -696,7 +696,7 @@ class NoteRenderer {
         val builder = StaticLayout.Builder.obtain(content, 0, content.length, TextPaint(textPaint), w)
             .setAlignment(layoutAlignment(t.align))
             .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+            .setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setUseLineSpacingFromFallbacks(true)
         // Justified: wrapped lines are stretched to both edges (the last line of each

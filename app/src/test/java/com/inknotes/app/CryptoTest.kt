@@ -150,4 +150,37 @@ class CryptoTest {
         // The real password still works.
         assertNotNull(lock.open("secret"))
     }
+
+    @Test
+    fun formatTwoLocksUpgradeToFormatThreeKeepingTheirKey() {
+        // A lock as the previous version made it: 512 bits of PBKDF2, hash then key-encryption key.
+        val salt = Base64.getEncoder().encodeToString(ByteArray(16) { (it * 3).toByte() })
+        val spec = PBEKeySpec("hunter2".toCharArray(), Base64.getDecoder().decode(salt), 1_000, 512)
+        val both = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val key = Crypto.newKey()
+        val v2 = Lock.fromJson(
+            JSONObject().put("s", salt).put("i", 1_000).put("k", "kid")
+                .put("h", Base64.getEncoder().encodeToString(both.copyOfRange(0, 32)))
+                .put("w", Crypto.seal64(both.copyOfRange(32, 64), key, "kid".toByteArray())),
+        )!!
+        assertEquals(2, v2.version)
+        assertTrue(v2.matches("hunter2"))
+
+        val up = v2.open("hunter2")!!
+        assertTrue(up.upgraded)
+        assertArrayEquals(key, up.key)
+        assertEquals("kid", up.lock.keyId)
+        assertEquals(3, up.lock.version)
+        assertEquals(Lock.ITERATIONS, up.lock.iterations)
+        assertNotEquals(v2.salt, up.lock.salt)
+
+        // Saved and read back, the new lock opens with the same key and needs no further upgrade.
+        val back = Lock.fromJson(up.lock.toJson())!!
+        assertEquals(up.lock, back)
+        val again = back.open("hunter2")!!
+        assertFalse(again.upgraded)
+        assertArrayEquals(key, again.key)
+        assertNull(back.open("hunter3"))
+        assertFalse(back.matches(""))
+    }
 }

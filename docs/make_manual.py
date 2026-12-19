@@ -602,21 +602,30 @@ FREE_FEATURES = [
              "encrypted with AES-256-GCM, which also detects any tampering. A note inside a protected "
              "notebook uses the notebook’s password; one with its own password uses that; a hidden note "
              "uses the hidden shelf’s password.",
-             "The note’s key is itself locked with a key made from the password (PBKDF2-SHA256, 60,000 "
+             "The note’s key is itself locked with a key made from the password (PBKDF2-SHA256, 600,000 "
              "rounds, random salt), so it can only be unlocked by typing the password. Passwords are never "
-             "stored, only a fingerprint to check them.",
+             "stored, only a fingerprint to check them. The many rounds make guessing slow for an attacker, "
+             "and also mean an unlock takes a moment on the phone: the button shows <i>Unlocking…</i> "
+             "meanwhile.",
+             "Passwords set in earlier versions used 60,000 rounds. They still work, and are upgraded to "
+             "600,000 automatically the first time the right password is typed; nothing else changes.",
              "Changing a password only re-locks each note’s small key, so it is quick; the files themselves "
              "aren’t rewritten. Removing the password decrypts the files.",
              "Backups (and Android’s own backup) contain the encrypted files, so a backup file can’t be read "
              "without the password either. Restored notes open with the password they had when the backup "
              "was made.",
+             "Android’s own backup (to your Google account, and phone-to-phone transfer) includes your notes, "
+             "folders, study progress and settings, but not the picture clipboard, the automatic-backup "
+             "file choice or a running focus timer. Android only makes the cloud copy when it can encrypt it "
+             "with your screen lock.",
              "Titles, dates and author names are not encrypted, so the shelf can show them; nothing else is.",
              "While a protected note is open, a decrypted copy of its PDF or a recording exists only as long "
              "as it takes to open it; a recording is stored in the clear while it is being made and is "
              "encrypted as soon as it stops.",
              "Notes protected before this version are encrypted the first time their password is entered.",
-             "Protected and hidden pages are kept out of Android’s recent-apps preview and screenshots, and "
-             "out of the Today queue.",
+             "Protected and hidden pages, the hidden shelf and the inside of a protected notebook are kept "
+             "out of Android’s recent-apps preview and screenshots (a screenshot comes out blank), and "
+             "protected notes stay out of the Today queue.",
              "Search finds a protected note by its title only, never by its contents.",
          ],
          good="A forgotten password cannot be recovered or reset, for a book or for the hidden shelf, and "
@@ -712,8 +721,13 @@ def build(path):
                 "language the first time.", "small"), Spacer(1, 12)]
     story += [P("Finding your way around", "h2")] + bullets([
         "<b>Home bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
-        "The toolbar has Search, New notebook and Today; the ⋮ menu has Import…, backup, the hidden shelf "
-        "and Theme (and Review flashcards when you have some).",
+        "The toolbar has Search, New notebook and Today; the ⋮ menu has Import…, backup, the hidden shelf, "
+        "Theme and Privacy policy (and Review flashcards when you have some).",
+        "<b>Privacy policy</b>: Home ⋮ → <b>Privacy policy</b> shows what the app stores, what leaves the "
+        "phone (only ML Kit’s handwriting model download and diagnostics, and dictation if your phone’s "
+        "speech service is online) and how to delete your data.",
+        "<b>Themed icon</b>: on Android 13 and newer, turning on <i>Themed icons</i> in the wallpaper "
+        "settings shows InkNotes’ icon in your wallpaper colours.",
         "<b>Getting back home</b>: from any list or notebook, tap the <b>house</b> button in the top bar or the "
         "<b>Home</b> tab. Inside a notebook the top bar is tinted in the notebook’s colour.",
         "<b>Note editor</b>: the toolbar has Undo, Redo, the microphone and the focus timer. Tools "
@@ -767,6 +781,11 @@ def build(path):
                      ["Note asks for an earlier password",
                       "It was encrypted with a password it had before (for example, restored from an old "
                       "backup). Enter that password once; it then moves to the current one."],
+                     ["Unlocking takes a second or two",
+                      "That’s expected: the password is stretched 600,000 times so it can’t be guessed quickly. "
+                      "The first unlock of a password from an older version also upgrades it."],
+                     ["A screenshot of the hidden shelf or a protected note is black",
+                      "That’s on purpose: private pages are blocked from screenshots and the recent-apps preview."],
                      ["A notebook asks for a password again",
                       "Unlocks are forgotten after a minute in the background, so the password is asked again."]],
                     [70 * mm, cw - 70 * mm], accent=FREE)]

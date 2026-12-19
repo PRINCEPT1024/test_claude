@@ -56,7 +56,7 @@ object Transcriber {
 
     /** Transcribe [file]; [onProgress] gets 0..1 on the main thread. Call from the main thread. */
     suspend fun transcribe(context: Context, file: File, durationMs: Long, locale: Locale, onProgress: (Float) -> Unit): List<TranscriptPart> {
-        if (!isSupported(context)) throw TranscribeException(Reason.UNSUPPORTED)
+        if (Build.VERSION.SDK_INT < 33 || !isSupported(context)) throw TranscribeException(Reason.UNSUPPORTED)
         return run33(context, file, durationMs, locale, onProgress)
     }
 

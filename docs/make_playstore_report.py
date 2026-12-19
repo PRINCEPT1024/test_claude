@@ -40,8 +40,9 @@ SEV = {
 
 W, H = A4
 MARGIN = 20 * mm
-REPORT_DATE = "18 December 2026"
-COMMIT = "85e6eaf"
+REPORT_DATE = "19 December 2026"
+COMMIT = "4b00c9b"
+FIX_DATE = "19 December 2026"
 
 base = ParagraphStyle("base", fontName="Sans", fontSize=9.6, leading=14, textColor=INK)
 S = {
@@ -142,7 +143,11 @@ def steps(items):
 
 
 def checks(items):
-    return [Paragraph(t, S["step"], bulletText="☐") for t in items]
+    out = []
+    for t in items:
+        done = t.startswith("[x] ")
+        out.append(Paragraph(t[4:] if done else t, S["step"], bulletText="☑" if done else "☐"))
+    return out
 
 
 class Badge(Flowable):
@@ -228,6 +233,81 @@ def table(rows, widths, header=True):
     return t
 
 
+DONE, PART, YOURS, OPEN = "done", "part", "yours", "open"
+STATUS_LOOK = {
+    DONE: ("#1E7A4F", "Fixed in code"),
+    PART: ("#1F5FA8", "Code done; a step is left for you"),
+    YOURS: ("#8A5A00", "Your task (Play Console, documents or devices)"),
+    OPEN: ("#5B6170", "Not changed (optional)"),
+}
+
+# What changed after the audit (fix pass of FIX_DATE).
+STATUS = {
+    "B1": (DONE, "compileSdk and targetSdk are 36. Build tools upgraded: Android Gradle Plugin 8.13.2, "
+                 "Kotlin 2.2.21, Gradle 8.14.3. Still test on an Android 16 phone and a tablet (H4)."),
+    "B2": (DONE, "ML Kit digital-ink-recognition is 19.0.0. Checked in the new release bundle: the 64-bit "
+                 "ARM and x86 libraries are aligned to 16 KB (0x4000)."),
+    "B3": (PART, "The release build signs itself when the four <font face='Mono'>INKNOTES_*</font> values are "
+                 "set in <font face='Mono'>~/.gradle/gradle.properties</font> or as environment variables, and "
+                 "stays unsigned otherwise. A new GitHub Actions workflow, <b>Release bundle</b>, builds a "
+                 "signed .aab from repository secrets (run it from the Actions tab or push a tag like "
+                 "<font face='Mono'>v1.0.0</font>). Signing was tested here with a throwaway key. "
+                 "<b>Left for you:</b> create the real upload key (section 9, step 2) and add it."),
+    "B4": (PART, "The ⋮ menu on the home screen has a new <b>Privacy policy</b> item that shows the full "
+                 "policy inside the app. <font face='Mono'>docs/privacy_policy.html</font> is the same text, "
+                 "ready to host. <b>Left for you:</b> fill in your developer name and contact email (in "
+                 "<font face='Mono'>docs/make_privacy_policy.py</font>), host the page, paste its URL into Play "
+                 "Console, and put it in <font face='Mono'>privacy_policy_url</font> in "
+                 "<font face='Mono'>strings.xml</font> to add an “Open online” button."),
+    "B5": (YOURS, "A form in Play Console. Use the answers in section 6."),
+    "B6": (YOURS, "A form and a short video in Play Console."),
+    "H1": (DONE, "Backup rules added for Android 12+ and for Android 8–11. Android's backup and phone-to-phone "
+                 "transfer now include only the notes, the library, study progress and settings. The clipboard "
+                 "picture stash, restore scratch files, the automatic-backup file choice, the running focus "
+                 "timer and WorkManager's database are left out. Cloud backup is only made when Android can "
+                 "encrypt it end to end with the screen lock."),
+    "H2": (DONE, "New passwords use 600,000 PBKDF2 rounds (lock format 3, with separate derived keys for checking "
+                 "and for unwrapping). Older locks still open and are upgraded to 600,000 rounds automatically the "
+                 "first time the right password is typed, keeping the same note key, so no file is rewritten. The "
+                 "unlock button says “Unlocking…” while it works. Not done (optional): a strength hint and a "
+                 "delay after wrong tries."),
+    "H3": (DONE, "R8 code and resource shrinking are on. The app's code shrinks from 19.1 MB to 3.9 MB. Class "
+                 "names are kept (no obfuscation), so crash reports stay readable and saved enum names stay "
+                 "valid. A typical 64-bit phone downloads about 5–6 MB."),
+    "H4": (YOURS, "Needs real phones. The signed release build was produced here, but this environment can't "
+                  "run an emulator, so test the shrunk release build on phones before uploading."),
+    "H5": (DONE, "Lint now reports <b>0 errors</b>: the 4 listed here, plus one the newer lint found (a "
+                 "transcription call it couldn't see was guarded by an Android 13 check). The adaptive icon has a "
+                 "monochrome (themed) layer. Warnings went up to 122 because the newer lint adds style "
+                 "suggestions (53 “UseKtx”); the 31 DrawAllocation warnings remain."),
+    "H6": (DONE, "ML Kit 19.0.0, core-ktx 1.17.0, AppCompat 1.7.1, Activity 1.11.0, RecyclerView 1.4.0, "
+                 "Lifecycle 2.9.4, Material 1.13.0, WorkManager 2.10.5, coroutines 1.10.2."),
+    "M1": (DONE, "The home screen also sets FLAG_SECURE while the hidden shelf or a protected notebook is open."),
+    "M2": (PART, "The privacy policy and manual say dictation may go through the phone's speech service. "
+                 "Dictation itself is unchanged."),
+    "M3": (YOURS, "Store listing wording."),
+    "M4": (OPEN, "Unchanged; the inexact fallback works."),
+    "M5": (YOURS, "Play Console form. The privacy policy already says the app isn't directed at children under 13."),
+    "L1": (YOURS, "A name search before you publish."),
+    "L2": (OPEN, "Unchanged."),
+    "L3": (YOURS, "Normally nothing to do."),
+    "L4": (DONE, "Done."),
+}
+
+
+def status_text(fid):
+    kind, text = STATUS[fid]
+    colour, label = STATUS_LOOK[kind]
+    return '<font color="%s"><b>%s.</b></font> %s' % (colour, label, text)
+
+
+def status_short(fid):
+    kind = STATUS[fid][0]
+    colour, label = STATUS_LOOK[kind]
+    return '<font color="%s"><b>%s</b></font>' % (colour, {DONE: "Fixed", PART: "Code done, step left",
+                                                           YOURS: "Your task", OPEN: "Optional"}[kind])
+
+
 def finding(fid, sev, title, found, why, fix, effort=None, where=None):
     head = Table([[Badge(sev), P("<b>%s  %s</b>" % (fid, title))]],
                  colWidths=[22 * mm, W - 2 * MARGIN - 22 * mm])
@@ -241,6 +321,8 @@ def finding(fid, sev, title, found, why, fix, effort=None, where=None):
         rows.append([P("Where", "label"), P(where, "small")])
     if effort:
         rows.append([P("Effort", "label"), P(effort, "small")])
+    if fid in STATUS:
+        rows.append([P("Status now", "label"), P(status_text(fid))])
     body = Table(rows, colWidths=[27 * mm, W - 2 * MARGIN - 27 * mm])
     body.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
                               ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
@@ -254,18 +336,21 @@ story = []
 # ------------------------------------------------------------------ cover
 story += [Spacer(1, 38 * mm),
           P("InkNotes", "title"),
-          P("Google Play readiness audit and publishing guide", "subtitle"),
+          P("Google Play readiness audit and publishing guide (updated after fixes)", "subtitle"),
           Spacer(1, 6 * mm),
           P("Security · Privacy and compliance · Play policy · Step-by-step publishing", "body"),
           Spacer(1, 14 * mm)]
 story.append(table([
     ["Item", "Value"],
-    ["App", "InkNotes (package <font face='Mono'>com.inknotes.app</font>), version 1.0 (versionCode 1)"],
-    ["Code audited", "Branch claude/android-notes-media-canvas-x026m5, commit %s. Updated after the AI study tools "
-                     "(Claude API) were removed." % COMMIT],
+    ["App", "InkNotes (package <font face='Mono'>com.inknotes.app</font>), version 1.0.0 (versionCode 1)"],
+    ["Code audited", "Branch claude/android-notes-media-canvas-x026m5, commit %s, after the AI study tools "
+                     "(Claude API) were removed. Re-checked after the fix pass of %s." % (COMMIT, FIX_DATE)],
     ["Report date", REPORT_DATE],
-    ["Overall verdict", "<b>Not ready to submit yet, but close.</b> 6 blockers and 6 high-priority items to fix first. "
-                        "The app has no fundamental problem that would stop it being accepted."],
+    ["Overall verdict", "<b>The code is now ready for Play.</b> All code changes for the blockers and "
+                        "high-priority items are made: target API 36, 16 KB pages, release signing, in-app "
+                        "privacy policy, backup rules, stronger passwords, R8 and lint. What is left is yours: "
+                        "the upload key, hosting the privacy policy, the Play Console forms, testing on real "
+                        "phones and the closed test."],
 ], [0.24, 0.76]))
 story += [Spacer(1, 10 * mm),
           P("This report is a technical and policy review, not legal advice. Google changes its Play "
@@ -282,18 +367,23 @@ story += [toc, PageBreak()]
 # ------------------------------------------------------------------ 1 verdict
 story.append(H1("1. The short answer"))
 story += [
-    P("<b>No, InkNotes should not be submitted to the Play Store today.</b> It is well built and its "
+    note("<b>Fix pass, %s.</b> Every code change this audit asked for has now been made, tested with the "
+         "unit tests (133 passing) and checked with lint (0 errors) and a signed release build. Each finding "
+         "below now ends with a <b>Status now</b> line, and the tables have a Status column. Section 10 lists "
+         "what is left, all of it outside the code." % FIX_DATE, "Update"),
+    Spacer(1, 6),
+    P("<b>The app itself is ready; the Play account work is not done yet.</b> InkNotes is well built and its "
       "privacy design is better than most note apps: there are no ads, no analytics, no accounts, no "
-      "server and no AI service, and protected notes are encrypted. But Google's technical rules and a few required "
-      "documents are not yet in place. Some of these would get the upload rejected straight away, such "
-      "as the target API level and the missing release signing. Others would get the app rejected or "
-      "removed at review, such as the missing privacy policy."),
+      "server and no AI service, and protected notes are encrypted. When this audit was first written, "
+      "Google's technical rules and a few required documents were not in place: the target API level, "
+      "16 KB pages and release signing would have stopped the upload, and the missing privacy policy "
+      "would have failed review. Those are fixed in code now."),
     Spacer(1, 4),
-    P("The good news: every item below is fixable. Most are small code or configuration changes, and "
-      "the rest are forms and documents you fill in once. A realistic timeline is:"),
+    P("What remains are things only you can do: create the upload key, host the privacy policy, fill in "
+      "the Play Console forms, test on real phones and run the closed test. A realistic timeline is:"),
 ]
 story += bullets([
-    "<b>About 1 week</b> to fix the blockers and high-priority items and to test on real phones.",
+    "<b>2–3 days</b> for the upload key, the privacy policy page, the Play Console forms and testing on real phones.",
     "<b>At least 14 days</b> of closed testing with 12 or more testers. This is mandatory if your Play developer "
     "account is a personal account created after 13 November 2023.",
     "<b>A few days to a week</b> for Google's review of the production release.",
@@ -301,32 +391,32 @@ story += bullets([
 story.append(Spacer(1, 6))
 story.append(H2("Blockers: must be fixed before you submit"))
 story.append(table([
-    ["#", "Problem", "Fix in one line"],
+    ["#", "Problem", "Fix in one line", "Status"],
     ["B1", "App targets Android 15 (API 35). Since 31 Aug 2026 new apps must target Android 16 (API 36).",
-     "Raise compileSdk/targetSdk to 36, update the Android build tools, test the Android 16 changes."],
+     "Raise compileSdk/targetSdk to 36, update the Android build tools, test the Android 16 changes.", status_short("B1")],
     ["B2", "The handwriting library (ML Kit 18.1.0) ships native code that isn't 16 KB page aligned.",
-     "Upgrade to ML Kit digital-ink-recognition 19.0.0 (checked: it is aligned)."],
+     "Upgrade to ML Kit digital-ink-recognition 19.0.0 (checked: it is aligned).", status_short("B2")],
     ["B3", "No release signing set up; the CI only builds a debug APK.",
-     "Create an upload key, sign a release App Bundle (.aab), and enrol in Play App Signing."],
+     "Create an upload key, sign a release App Bundle (.aab), and enrol in Play App Signing.", status_short("B3")],
     ["B4", "No privacy policy exists.",
-     "Write and host one, put the URL in Play Console, and link it inside the app."],
+     "Write and host one, put the URL in Play Console, and link it inside the app.", status_short("B4")],
     ["B5", "The Data safety form needs to be filled in accurately (ML Kit diagnostics).",
-     "Use the draft answers in section 6."],
+     "Use the draft answers in section 6.", status_short("B5")],
     ["B6", "The microphone foreground service needs a Play Console declaration and video.",
-     "Record a short video of starting a recording; declare it under App content."],
-], [0.06, 0.52, 0.42]))
+     "Record a short video of starting a recording; declare it under App content.", status_short("B6")],
+], [0.06, 0.44, 0.34, 0.16]))
 story.append(Spacer(1, 6))
 story.append(H2("High priority: fix before launch"))
 story.append(table([
-    ["#", "Problem"],
+    ["#", "Problem", "Status"],
     ["H1", "No backup rules. Android Auto Backup and device-to-device transfer copy all app data, including "
-           "the clipboard picture stash."],
-    ["H2", "Password key derivation (PBKDF2, 60,000 rounds) is below current guidance (600,000)."],
-    ["H3", "Code shrinking (R8) is off, so the app is bigger than it needs to be (16.4 MB bundle)."],
-    ["H4", "The release build has never been run on a real device; there is no device test matrix."],
-    ["H5", "Android lint reported 4 errors and 69 warnings."],
-    ["H6", "Out-of-date libraries: ML Kit and AndroidX."],
-], [0.06, 0.94]))
+           "the clipboard picture stash.", status_short("H1")],
+    ["H2", "Password key derivation (PBKDF2, 60,000 rounds) is below current guidance (600,000).", status_short("H2")],
+    ["H3", "Code shrinking (R8) is off, so the app is bigger than it needs to be (16.4 MB bundle).", status_short("H3")],
+    ["H4", "The release build has never been run on a real device; there is no device test matrix.", status_short("H4")],
+    ["H5", "Android lint reported 4 errors and 69 warnings.", status_short("H5")],
+    ["H6", "Out-of-date libraries: ML Kit and AndroidX.", status_short("H6")],
+], [0.06, 0.78, 0.16]))
 story.append(PageBreak())
 
 # ------------------------------------------------------------------ 2 method
@@ -338,12 +428,15 @@ story += bullets([
     "The AI study tools and the Anthropic SDK were reviewed first and have since been removed from the app.",
     "<b>The final (merged) manifest</b> of the built app. This shows every permission and component, "
     "including those added by libraries.",
-    "<b>Android lint</b>, Google's static checker: 4 errors and 69 warnings.",
-    "<b>A release App Bundle build</b> (<font face='Mono'>bundleRelease</font>). It builds, unsigned, at "
-    "16.4 MB (28.6 MB before the AI SDK was removed).",
+    "<b>Android lint</b>, Google's static checker: 4 errors and 69 warnings at the audit; 0 errors after "
+    "the fix pass.",
+    "<b>A release App Bundle build</b> (<font face='Mono'>bundleRelease</font>). At the audit it built, "
+    "unsigned and without R8, at 16.4 MB (28.6 MB before the AI SDK was removed). After the fixes it is "
+    "shrunk by R8 and signed when the upload key is configured; the .aab file is 17.7 MB because it now "
+    "carries R8's 2.4 MB name map for Play's crash reports, but what a phone downloads is about 5–6 MB.",
     "<b>Native library inspection</b> for the 16 KB page-size requirement. The ELF LOAD segment alignment "
     "of <font face='Mono'>libdigitalink.so</font> was read on 64-bit ARM and x86.",
-    "<b>The automated test suite</b>: 131 unit tests, all passing.",
+    "<b>The automated test suite</b>: 131 unit tests at the audit, 133 after the fixes, all passing.",
     "<b>Google Play policy</b> as published in December 2026: target API level, 16 KB pages, testing "
     "requirements for new accounts, foreground services, Data safety, User Data and developer verification.",
 ])
@@ -667,7 +760,7 @@ story.append(table([
     ["Notes, ink, pictures, PDFs, recordings, flashcards", "No", "Stored privately in the app; protected notes are encrypted."],
     ["Device model, OS version, handwriting languages", "Yes, automatically", "Google, via ML Kit (diagnostics). Models are also downloaded from Google."],
     ["Dictation audio", "Possibly", "The phone's speech service, often Google (M2). The app itself doesn't send it."],
-    ["Backups", "Only where the user chooses", "A file the user picks (for example in Google Drive); protected notes stay encrypted. Also Android Auto Backup (H2)."],
+    ["Backups", "Only where the user chooses", "A file the user picks (for example in Google Drive); protected notes stay encrypted. Also Android's own backup: notes and settings only, encrypted with the screen lock (H1)."],
     ["Shared exports", "Only when the user shares", "Whatever app the user picks in the share sheet."],
 ], [0.3, 0.25, 0.45]))
 story.append(H2("Data safety form: suggested answers"))
@@ -690,7 +783,13 @@ story.append(PageBreak())
 
 # ------------------------------------------------------------------ privacy policy
 story.append(H1("7. Privacy policy: what it must say"))
-story.append(P("Keep it short and plain, and make it accurate. A suggested outline:"))
+story.append(good("A policy following this outline is now in the app (Home ⋮ → Privacy policy) and in "
+                  "<font face='Mono'>docs/privacy_policy.html</font>. Before hosting it, replace the "
+                  "developer name and contact email placeholders in <font face='Mono'>docs/make_privacy_policy.py</font> "
+                  "and run it again (<font face='Mono'>python3 docs/make_privacy_policy.py</font>); it rewrites "
+                  "both copies.", "Done"))
+story.append(Spacer(1, 4))
+story.append(P("Keep it short and plain, and make it accurate. The outline it follows:"))
 story += steps([
     "<b>Who we are.</b> The app name, the developer name as shown on Play, and a contact email.",
     "<b>What the app stores.</b> Notes, handwriting, pictures, PDFs, recordings and settings. All are stored "
@@ -703,7 +802,7 @@ story += steps([
     "<b>Microphone.</b> It is used only while the user records or dictates. Recordings stay on the device. "
     "Dictation uses the phone's speech recognition service, which may process audio online.",
     "<b>Backups.</b> Backups go to a location the user chooses, and protected notes stay encrypted. Describe "
-    "Android's own backup as configured under H2.",
+    "Android's own backup as configured under H1.",
     "<b>Sharing.</b> Data is never sold, and there are no ads or analytics.",
     "<b>Children.</b> The app isn't directed at children under 13.",
     "<b>Deleting data.</b> Delete notes in the app, clear the app's storage, or uninstall.",
@@ -770,11 +869,18 @@ story.append(code([
     "INKNOTES_KEY_PASSWORD=********",
 ]))
 story.append(Spacer(1, 3))
-story.append(P("In <font face='Mono'>app/build.gradle.kts</font>, add a release signingConfig that reads "
-               "those four properties, and set <font face='Mono'>signingConfig</font> on the release build type."))
+story.append(P("<font face='Mono'>app/build.gradle.kts</font> already reads those four values (from "
+               "gradle.properties or environment variables of the same names) and signs the release build "
+               "with them. Without them, the release build is simply unsigned."))
+story.append(P("<b>To build on GitHub instead:</b> in the repository's Settings → Secrets and variables → "
+               "Actions, add <font face='Mono'>INKNOTES_KEYSTORE_BASE64</font> (the output of "
+               "<font face='Mono'>base64 -w0 inknotes-upload.jks</font>), <font face='Mono'>INKNOTES_STORE_PASSWORD</font>, "
+               "<font face='Mono'>INKNOTES_KEY_ALIAS</font> and <font face='Mono'>INKNOTES_KEY_PASSWORD</font>. Then "
+               "run the <b>Release bundle</b> workflow from the Actions tab, or push a tag such as "
+               "<font face='Mono'>v1.0.0</font>. The signed .aab and R8's mapping file are attached to the run."))
 story.append(H2("Step 3 · Fix the blockers and build the release"))
 story += steps([
-    "Fix B1–B6 and H1–H6 (section 10 has the order).",
+    "The code fixes for B1–B6 and H1–H6 are done (section 10 lists what is left).",
     "Raise <font face='Mono'>versionCode</font> for every upload (1, 2, 3, …). Play rejects a number it has "
     "already seen. <font face='Mono'>versionName</font> is what users see, for example 1.0.0.",
     "Build: <font face='Mono'>./gradlew bundleRelease</font>. The result is "
@@ -783,7 +889,7 @@ story += steps([
     "<br/><font face='Mono'>bundletool build-apks --bundle=app-release.aab --output=inknotes.apks "
     "--ks=inknotes-upload.jks --ks-key-alias=upload</font>"
     "<br/>then <font face='Mono'>bundletool install-apks --apks=inknotes.apks</font>.",
-    "Run the device test plan from H5.",
+    "Run the device test plan from H4.",
 ])
 story.append(H2("Step 4 · Create the app in Play Console"))
 story += steps([
@@ -853,34 +959,38 @@ story.append(PageBreak())
 
 # ------------------------------------------------------------------ 10 plan
 story.append(H1("10. Recommended order of work"))
+done_ = '<font color="#1E7A4F"><b>Done</b></font>'
+todo_ = '<font color="#8A5A00"><b>To do</b></font>'
 story.append(table([
-    ["Order", "Work", "Covers", "Estimate"],
-    ["1", "Upgrade build tools, target API 36, ML Kit 19.0.0, other libraries", "B1, B2, H6", "1 day"],
-    ["2", "Backup and device-transfer rules", "H1", "2 hours"],
-    ["3", "Raise PBKDF2 to about 600k with upgrade on unlock; FLAG_SECURE on the hidden shelf", "H2, M1", "Half a day"],
-    ["4", "In-app privacy policy link", "B4", "1 hour"],
-    ["5", "Fix lint errors and the worst drawing allocations", "H5", "Half a day"],
-    ["6", "Release signing, R8, release CI job", "B3, H3", "Half a day"],
-    ["7", "Device test matrix on the signed release bundle", "H4", "1–2 days"],
-    ["8", "Write and host the privacy policy; prepare store assets", "B4, section 8", "1 day"],
-    ["9", "Play Console: account, app, App content, Data safety, FGS video", "B5, B6, M5", "Half a day"],
-    ["10", "Internal test → closed test (12+ testers, 14 days) → production", "Step 7–8", "2–3 weeks"],
-], [0.08, 0.55, 0.2, 0.17]))
+    ["Order", "Work", "Covers", "Status"],
+    ["1", "Upgrade build tools, target API 36, ML Kit 19.0.0, other libraries", "B1, B2, H6", done_],
+    ["2", "Backup and device-transfer rules", "H1", done_],
+    ["3", "Raise PBKDF2 to 600k with upgrade on unlock; FLAG_SECURE on the hidden shelf", "H2, M1", done_],
+    ["4", "In-app privacy policy", "B4", done_],
+    ["5", "Fix lint errors; themed icon", "H5", done_ + " (drawing allocations left)"],
+    ["6", "Release signing, R8, release CI job", "B3, H3", done_],
+    ["7", "Create the upload key; set the four INKNOTES_* values or GitHub secrets", "B3", todo_ + " · 30 min"],
+    ["8", "Device test matrix on the signed release bundle", "H4", todo_ + " · 1–2 days"],
+    ["9", "Fill in name and email; host the privacy policy; set privacy_policy_url; prepare store assets", "B4, section 8", todo_ + " · 1 day"],
+    ["10", "Play Console: account, app, App content, Data safety, FGS video", "B5, B6, M5", todo_ + " · half a day"],
+    ["11", "Internal test → closed test (12+ testers, 14 days) → production", "Steps 7–8", todo_ + " · 2–3 weeks"],
+], [0.08, 0.5, 0.16, 0.26]))
 story.append(Spacer(1, 6))
-story.append(note("Steps 1–6 are code changes I can make in this repository if you want, followed by the "
-                  "usual tests and CI build. Steps 7–10 need you: a real phone, your Google account, "
-                  "your ID and your testers.", "What I can do for you"))
+story.append(note("Steps 1–6 were made in the repository on %s, with the unit tests, lint and a signed "
+                  "release build checked. Steps 7–11 need you: your upload key, a real phone, your Google "
+                  "account, your ID and your testers." % FIX_DATE, "Who does what"))
 
 # ------------------------------------------------------------------ 11 checklist
 story.append(H1("11. Final pre-submission checklist"))
+story.append(P("Ticked items were done in the code during the fix pass.", "small"))
 story += checks([
-    "targetSdk and compileSdk are 36; the app was tested on Android 16.",
-    "ML Kit is 19.0.0 or later; App bundle explorer shows the bundle as 16 KB compatible.",
+    "[x] targetSdk and compileSdk are 36. (Still test on Android 16.)",
+    "[x] ML Kit is 19.0.0 or later. (Also confirm App bundle explorer shows the bundle as 16 KB compatible.)",
     "versionCode was raised; the release .aab is signed with the upload key; Play App Signing is on.",
     "R8 is on (or knowingly off), and the release build was tested.",
-    "Backup rules exclude the clipboard stash.",
-    "PBKDF2 has about 600k iterations; FLAG_SECURE covers the hidden shelf.",
-    "Lint shows no errors.",
+    "[x] Backup rules exclude the clipboard stash.",
+    "[x] PBKDF2 has about 600k iterations; FLAG_SECURE covers the hidden shelf.",
+    "[x] Lint shows no errors.",
     "The privacy policy is live, linked in Play Console and inside the app, and matches the Data safety answers.",
     "The Data safety form is filled in, including ML Kit (diagnostics).",
     "The foreground service (microphone) declaration and video are submitted.",
@@ -914,10 +1024,11 @@ src = [
 story.append(table([["Page", "URL"]] + [[t, '<link href="%s"><font color="#1F5FA8">%s</font></link>' % (u, u)] for t, u in src],
                    [0.42, 0.58]))
 story.append(Spacer(1, 6))
-story.append(P("Measured on this codebase: lint 4 errors and 69 warnings; unsigned release bundle 16.4 MB "
-               "(28.6 MB with the AI SDK); "
-               "<font face='Mono'>libdigitalink.so</font> 18.1.0 LOAD alignment 0x1000 (4 KB), and 19.0.0 "
-               "alignment 0x4000 (16 KB); 131 unit tests passing after the AI removal.", "small"))
+story.append(P("Measured on this codebase at the audit: lint 4 errors and 69 warnings; unsigned release bundle "
+               "16.4 MB (28.6 MB with the AI SDK); <font face='Mono'>libdigitalink.so</font> 18.1.0 LOAD "
+               "alignment 0x1000 (4 KB), and 19.0.0 alignment 0x4000 (16 KB); 131 unit tests passing. "
+               "After the fix pass: lint 0 errors and 122 warnings; app code (dex) 19.1 MB unshrunk, 3.9 MB "
+               "with R8; 64-bit libraries in the bundle aligned to 0x4000; 133 unit tests passing.", "small"))
 
 
 def build(path):

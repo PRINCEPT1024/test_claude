@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed (monochrome) launcher icon: only the shape counts, so the page is drawn as an outline. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34,31.5h40c1.4,0 2.5,1.1 2.5,2.5v40c0,1.4 -1.1,2.5 -2.5,2.5H34c-1.4,0 -2.5,-1.1 -2.5,-2.5V34c0,-1.4 1.1,-2.5 2.5,-2.5z"
+        android:strokeWidth="3"
+        android:strokeColor="#FF000000" />
+    <path
+        android:pathData="M38,62c6,-10 10,-10 13,-2s7,8 12,-4"
+        android:strokeWidth="3"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M66,34m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+</vector>

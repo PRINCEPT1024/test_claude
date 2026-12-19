@@ -96,7 +96,7 @@ class RichEditText(context: Context) : AppCompatEditText(context) {
         includeFontPadding = false
         gravity = Gravity.TOP or Gravity.START
         applyInputType()
-        breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
 

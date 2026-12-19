@@ -183,7 +183,8 @@ object FocusTimer {
             b.addAction(R.drawable.ic_pause, context.getString(R.string.focus_pause), action(context, ACTION_PAUSE, 1))
         }
         b.addAction(R.drawable.ic_stop, context.getString(R.string.focus_stop), action(context, ACTION_STOP, 3))
-        runCatching { nm.notify(NOTIFY_TIMER, b.build()) }
+        // canNotify() checked the permission; it can still be revoked in between.
+        try { nm.notify(NOTIFY_TIMER, b.build()) } catch (_: SecurityException) { }
     }
 
     private fun alert(context: Context, ended: Pomodoro.Phase, now: Pomodoro) {
@@ -208,7 +209,7 @@ object FocusTimer {
         } else {
             b.addAction(R.drawable.ic_play, context.getString(R.string.focus_skip_break), action(context, ACTION_SKIP, 5))
         }
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFY_ALERT, b.build()) }
+        try { NotificationManagerCompat.from(context).notify(NOTIFY_ALERT, b.build()) } catch (_: SecurityException) { }
     }
 
     internal fun clearAlert(context: Context) = NotificationManagerCompat.from(context).cancel(NOTIFY_ALERT)

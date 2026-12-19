@@ -42,55 +42,84 @@ data class NotePlacement(
 )
 
 /**
- * A password. It is never stored: PBKDF2-SHA256 turns it (with a random salt) into 64 bytes.
- * The first 32 are kept as [hash], to check a typed password; the other 32 are never stored
- * and are the key that unseals [sealedKey], this lock's own random encryption key. That key
+ * A password. It is never stored. PBKDF2-SHA256 (with a random salt) stretches it into a master
+ * secret, from which two values are taken: [hash], kept to check a typed password, and a key
+ * that is never stored and unseals [sealedKey], this lock's own random encryption key. That key
  * encrypts the notes the lock protects (see [com.inknotes.app.data.NoteCipher]), so changing
  * the password only re-seals one small key instead of every file.
  *
+ * Formats ([version]):
+ * - 3 (current): one 256-bit PBKDF2 block at [ITERATIONS] rounds; [hash] and the key are
+ *   HMAC-SHA256 of it with two different labels.
+ * - 2 (older): 512 bits of PBKDF2 at 60,000 rounds; the first 32 bytes are [hash] (the same as
+ *   the very first locks, which had no [sealedKey]), the second 32 the key.
+ * An older lock is upgraded to the current format the first time its password is typed
+ * ([open] returns the upgraded lock, with the same [keyId] and key, so no note is re-encrypted).
+ *
  * Copies of a lock (a deleted notebook passes its lock on to what was inside) share [keyId]
- * and the same key. Locks made before encryption have no [sealedKey]; they get one the first
- * time their password is typed ([open] returns the upgraded lock).
+ * and the same key.
  */
 data class Lock(
     val salt: String,
     val hash: String,
-    val iterations: Int = ITERATIONS,
+    val iterations: Int = LEGACY_ITERATIONS,
     val keyId: String = legacyId(salt),
     val sealedKey: String? = null,
+    val version: Int = 2,
 ) {
     /** A lock opened with its password: its encryption key, and the lock to keep (upgraded if [upgraded]). */
     class Opened(val lock: Lock, val key: ByteArray, val upgraded: Boolean)
 
+    /** Is [password] this lock's password? */
     fun matches(password: String): Boolean {
-        if (password.isEmpty()) return false
-        val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return false
-        val got = runCatching { derive(password, salt, iterations, 256) }.getOrNull() ?: return false
-        return MessageDigest.isEqual(expected, got)
+        val secrets = secrets(password) ?: return false
+        secrets.second.fill(0)
+        return true
+    }
+
+    /**
+     * The checked password's key-encryption key, or null when [password] is wrong. An empty
+     * password is never right (Android's PBKDF2 also throws on one), and a damaged lock (bad
+     * salt, odd iteration count) counts as a wrong password, never a crash.
+     */
+    private fun secrets(password: String): Pair<Lock, ByteArray>? {
+        if (password.isEmpty()) return null
+        val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return null
+        return if (version >= 3) {
+            val master = runCatching { derive(password, salt, iterations, 256) }.getOrNull() ?: return null
+            try {
+                if (!MessageDigest.isEqual(expected, label(master, CHECK))) return null
+                this to label(master, KEY)
+            } finally {
+                master.fill(0)
+            }
+        } else {
+            val both = runCatching { derive(password, salt, iterations, 512) }.getOrNull() ?: return null
+            try {
+                if (!MessageDigest.isEqual(expected, both.copyOfRange(0, 32))) return null
+                this to both.copyOfRange(32, 64)
+            } finally {
+                both.fill(0)
+            }
+        }
     }
 
     /** This lock's key if [password] is right, else null. */
     fun open(password: String): Opened? {
-        // No password can be right when empty (Android's PBKDF2 also throws on an empty one).
-        if (password.isEmpty()) return null
-        val expected = runCatching { Base64.getDecoder().decode(hash) }.getOrNull() ?: return null
-        // A damaged lock (bad salt, odd iteration count) is treated as a wrong password, never a crash.
-        val both = runCatching { derive(password, salt, iterations, 512) }.getOrNull() ?: return null
-        if (!MessageDigest.isEqual(expected, both.copyOfRange(0, 32))) return null
-        val kek = both.copyOfRange(32, 64)
+        val (_, kek) = secrets(password) ?: return null
         return try {
             val sealed = sealedKey
-            if (sealed != null) {
-                Opened(this, Crypto.open64(kek, sealed, aad()), upgraded = false)
+            val key = if (sealed != null) Crypto.open64(kek, sealed, aad()) else Crypto.newKey()
+            if (sealed != null && version >= 3) {
+                Opened(this, key, upgraded = false)
             } else {
-                val key = Crypto.newKey()
-                Opened(copy(sealedKey = Crypto.seal64(kek, key, aad())), key, upgraded = true)
+                // Older format or no key yet: re-seal the same key the current way.
+                Opened(seal(password, key, keyId, ITERATIONS), key, upgraded = true)
             }
         } catch (e: Crypto.BadData) {
             null
         } finally {
             kek.fill(0)
-            both.fill(0)
         }
     }
 
@@ -99,11 +128,18 @@ data class Lock(
 
     fun toJson(): JSONObject = JSONObject().put("s", salt).put("h", hash).put("i", iterations).put("k", keyId)
         .apply { sealedKey?.let { put("w", it) } }
+        .apply { if (version != 2) put("v", version) }
 
     companion object {
-        const val ITERATIONS = 60_000
+        /** PBKDF2 rounds for new locks (OWASP's guidance for PBKDF2-HMAC-SHA256). */
+        const val ITERATIONS = 600_000
+        /** Rounds of locks made before format 3. */
+        const val LEGACY_ITERATIONS = 60_000
         /** Shortest password accepted. */
         const val MIN_LENGTH = 4
+
+        private val CHECK = "InkNotes lock v3 check".toByteArray(Charsets.UTF_8)
+        private val KEY = "InkNotes lock v3 key".toByteArray(Charsets.UTF_8)
 
         fun create(password: String, iterations: Int = ITERATIONS): Lock = createOpened(password, iterations).lock
 
@@ -114,17 +150,24 @@ data class Lock(
             return Opened(seal(password, key, id, iterations), key, upgraded = false)
         }
 
+        /** A current-format lock for [password] that seals [key] under [keyId]. */
         private fun seal(password: String, key: ByteArray, keyId: String, iterations: Int): Lock {
             val salt = Base64.getEncoder().encodeToString(Crypto.randomBytes(16))
-            val both = derive(password, salt, iterations, 512)
-            val kek = both.copyOfRange(32, 64)
+            val master = derive(password, salt, iterations, 256)
+            val kek = label(master, KEY)
             try {
-                val hash = Base64.getEncoder().encodeToString(both.copyOfRange(0, 32))
-                return Lock(salt, hash, iterations, keyId, Crypto.seal64(kek, key, keyId.toByteArray(Charsets.UTF_8)))
+                val hash = Base64.getEncoder().encodeToString(label(master, CHECK))
+                return Lock(salt, hash, iterations, keyId, Crypto.seal64(kek, key, keyId.toByteArray(Charsets.UTF_8)), version = 3)
             } finally {
                 kek.fill(0)
-                both.fill(0)
+                master.fill(0)
             }
+        }
+
+        private fun label(master: ByteArray, what: ByteArray): ByteArray {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(master, "HmacSHA256"))
+            return mac.doFinal(what)
         }
 
         fun fromJson(o: JSONObject?): Lock? {
@@ -132,9 +175,10 @@ data class Lock(
             val salt = o.optString("s").takeIf { it.isNotEmpty() } ?: return null
             val hash = o.optString("h").takeIf { it.isNotEmpty() } ?: return null
             return Lock(
-                salt, hash, o.optInt("i", ITERATIONS),
+                salt, hash, o.optInt("i", LEGACY_ITERATIONS),
                 o.optString("k").ifEmpty { legacyId(salt) },
                 o.optString("w").takeIf { it.isNotEmpty() },
+                o.optInt("v", 2),
             )
         }
 
@@ -146,7 +190,7 @@ data class Lock(
 
         /**
          * PBKDF2-SHA256. Its output is made of independent 32-byte blocks, so the first block of
-         * a 512-bit result equals the 256-bit result older locks stored as their hash.
+         * a 512-bit result equals the 256-bit result the first locks stored as their hash.
          */
         private fun derive(password: String, salt: String, iterations: Int, bits: Int): ByteArray {
             val spec = PBEKeySpec(password.toCharArray(), Base64.getDecoder().decode(salt), iterations, bits)

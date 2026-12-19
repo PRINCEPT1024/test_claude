@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What Android backs up (Android 12+): notes, the library and settings. Left out: the picture
+    copied to the clipboard (it may come from a protected note and is kept in the clear until the
+    app locks), the restore scratch folder, the automatic-backup target (its file permission
+    doesn't move to another phone), the focus timer's running state and WorkManager's database.
+    Password-protected and hidden notes are backed up encrypted, as they are stored.
+-->
+<data-extraction-rules>
+    <!-- Only when the backup is end-to-end encrypted with the phone's screen lock. -->
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="notes/" />
+        <include domain="file" path="library.json" />
+        <include domain="file" path="study.json" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="sharedpref" path="sorting.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="notes/" />
+        <include domain="file" path="library.json" />
+        <include domain="file" path="study.json" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="sharedpref" path="sorting.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -76,6 +76,7 @@ object PasswordDialogs {
                     p1 != p2 -> l2.error = a.getString(R.string.password_mismatch)
                     else -> {
                         it.isEnabled = false
+                        (it as? android.widget.Button)?.setText(R.string.password_setting)
                         a.lifecycleScope.launch {
                             val opened = withContext(Dispatchers.Default) { Lock.createOpened(p1) }
                             Keys.putLock(opened.lock.keyId, opened.key)
@@ -114,9 +115,12 @@ object PasswordDialogs {
                 }
                 l.error = null
                 button.isEnabled = false
+                // Checking takes a moment on purpose (it is what makes guessing slow).
+                button.setText(R.string.unlocking)
                 a.lifecycleScope.launch {
                     val opened = withContext(Dispatchers.Default) { runCatching { lock.open(typed) }.getOrNull() }
                     button.isEnabled = true
+                    button.setText(R.string.unlock)
                     if (opened != null) {
                         ok = true
                         unlocked(a, opened)

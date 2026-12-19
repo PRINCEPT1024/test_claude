@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: the same choice as data_extraction_rules.xml. -->
+<full-backup-content>
+    <include domain="file" path="notes/" />
+    <include domain="file" path="library.json" />
+    <include domain="file" path="study.json" />
+    <include domain="sharedpref" path="settings.xml" />
+    <include domain="sharedpref" path="sorting.xml" />
+</full-backup-content>

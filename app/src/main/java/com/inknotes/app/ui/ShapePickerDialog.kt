@@ -77,7 +77,7 @@ class ShapePickerDialog(context: Context, private val onPick: (ShapeKind) -> Uni
         private val density = context.resources.displayMetrics.density
         private val style: ShapeStyle by lazy {
             val line = MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface)
-            val accent = MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary)
+            val accent = MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary)
             ShapeStyle(
                 outlineColor = line,
                 outlineWidth = 2f * density,

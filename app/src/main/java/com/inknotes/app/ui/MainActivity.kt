@@ -236,6 +236,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The hidden shelf and protected or hidden notebooks stay out of the recent-apps preview and
+     * screenshots, as protected notes do in the editor.
+     */
+    private fun keepPrivateScreenSecure() {
+        val fid = folderId
+        val private = hiddenView || (fid != null && (library.isFolderHidden(fid) || library.folderLocks(fid).isNotEmpty()))
+        if (private) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
     /** Notes outside the hidden shelf (all lists, search and tags show only these). */
     private fun visibleNotes(): List<NoteSummary> = notes.filter { !library.isNoteHidden(it.id) }
 
@@ -282,6 +293,7 @@ class MainActivity : AppCompatActivity() {
     private fun render() {
         renderChips()
         renderToolbar()
+        keepPrivateScreenSecure()
         val rows = ArrayList<Row>()
         val ids = notes.map { it.id }
         fun noteRow(n: NoteSummary, line: String? = null) =
@@ -1194,6 +1206,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_hidden_shelf -> openHiddenShelf()
             R.id.action_hidden_password -> changeHiddenShelfPassword()
             R.id.action_theme -> ThemeSettings.showDialog(this)
+            R.id.action_privacy -> PrivacyPolicy.show(this)
             R.id.action_new_folder -> {
                 val parent = if (mode == Mode.NOTEBOOKS) folderId else null
                 showFolderDialog(null, parent)
