@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home screen's places, at the bottom where thumbs reach. -->
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_shelf"
+        android:icon="@drawable/ic_shelf"
+        android:title="@string/nav_shelf" />
+    <item
+        android:id="@+id/nav_all"
+        android:icon="@drawable/ic_notes"
+        android:title="@string/view_all" />
+    <item
+        android:id="@+id/nav_recent"
+        android:icon="@drawable/ic_schedule"
+        android:title="@string/view_recent" />
+    <item
+        android:id="@+id/nav_favorites"
+        android:icon="@drawable/ic_star_outline"
+        android:title="@string/view_favorites" />
+</menu>

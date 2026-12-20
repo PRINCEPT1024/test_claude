@@ -221,8 +221,8 @@ def feature_list(story, items):
 
 FREE_FEATURES = [
     dict(num="A1", title="The bookshelf, notebooks, sections, tags and favourites", group="free",
-         where="The app opens on the <b>Home</b> bookshelf. The tabs along the top are "
-               "<b>Home · Notebooks · All notes · Recent · Favourites</b>; <b>New notebook</b> is in the toolbar.",
+         where="The app opens on the <b>Bookshelf</b>. The bar along the bottom has "
+               "<b>Bookshelf · All notes · Recent · Favourites</b>; the round <b>+</b> button makes notes and notebooks.",
          what="Organise notes the way you organise paper: notebooks with coloured covers standing on a wooden "
               "bookshelf, sections inside notebooks, and tags that cut across all of them. Favourites and "
               "Recent give you one-tap access to what you use most.",
@@ -246,18 +246,23 @@ FREE_FEATURES = [
              "Tap a book to open it; long-press it for its menu. Tap an empty shelf to make your first "
              "notebook or note.",
              "Inside a notebook, the top bar takes the notebook’s cover colour and reads <b>Notebook</b> "
-             "(or <b>Section of …</b>), so you always know where you are. Tap the <b>house</b> button in the "
-             "top bar, or the <b>Home</b> tab, to go straight back to the bookshelf; the back arrow goes up "
-             "one level.",
-             "Tap <b>New notebook</b>. A name is required (the OK button stays grey until you type one), for "
+             "(or <b>Section of …</b>), so you always know where you are. Its ⋮ menu holds that notebook’s "
+             "own options. Tap <b>Bookshelf</b> in the bottom bar to go straight back to the shelf; the back "
+             "arrow goes up one level.",
+             "Tap the round <b>+</b> button at the bottom right. It opens into <b>Note</b>, <b>Notebook</b> "
+             "and <b>Import PDF or pictures</b> (inside a notebook, <b>Section</b> instead of Notebook). Tap "
+             "outside, or the ×, to close it.",
+             "Choose <b>Notebook</b>. A name is required (the OK button stays grey until you type one), for "
              "example <i>Biology</i>. You can also add an <b>Author</b>, and choose a cover colour. "
-             "<b>New note</b> asks for the note’s name (and author) in the same way before the note opens; "
+             "<b>Note</b> asks for the note’s name (and author) in the same way before the note opens; "
              "imported PDFs and pictures are offered their file name, which you can change.",
              "If the author’s name is longer than 16 letters, a third box appears: <b>Short name for the "
              "shelf</b>, for example <i>G. G. Márquez</i> for <i>Gabriel García Márquez</i>. It is required "
              "then; the shelf shows the short name, while printed books and PDFs show the full name.",
-             "Open the notebook and use <b>New section</b> to split it up (for example <i>Week 3</i>). "
-             "<b>New note</b> inside a notebook or section puts the note there.",
+             "Open the notebook and use <b>+ → Section</b> to split it up (for example <i>Week 3</i>). "
+             "<b>+ → Note</b> inside a notebook or section puts the note there.",
+             "<b>All notes</b> lists every note. When you use tags, a row of tag filters appears at its top: "
+             "<b>All</b>, then each <i>#tag</i>.",
              "Inside a notebook or section, the line at the top of the list (for example "
              "<i>Modified: newest first</i>) shows how its sections and notes are ordered; tap it to choose "
              "title A–Z or Z–A, last modified or date created, newest or oldest first. The same order is "
@@ -306,7 +311,8 @@ FREE_FEATURES = [
               "and the model has finished downloading. Recognition follows your phone’s language and falls "
               "back to English."),
     dict(num="A3", title="Backup to Google Drive (or anywhere)", group="free",
-         where="Home screen ⋮ menu: <b>Back up now…</b>, <b>Automatic backup…</b>, <b>Restore from backup…</b>",
+         where="Bookshelf: the <b>Backup</b> tile at the top → <b>Back up now…</b>, <b>Automatic backup</b>, "
+               "<b>Restore from backup…</b>",
          what="Keep a complete copy of every notebook, note, picture, recording and flashcard in a single "
               "backup file, stored in Google Drive or any other location your phone can save to.",
          how_to=[
@@ -327,11 +333,11 @@ FREE_FEATURES = [
              "newer version, and flashcard progress is merged.",
          ]),
     dict(num="A4", title="Import PDFs and pictures, and write on them", group="free",
-         where="Home screen ⋮ menu → <b>Import…</b>",
+         where="The <b>+</b> button → <b>Import PDF or pictures</b>",
          what="Bring lecture slides, worksheets, papers and photos into a note and annotate them with the pen, "
               "highlighter, text and shapes, just like any other page.",
          how_to=[
-             "Tap <b>Import…</b> and choose what to import:",
+             "Tap <b>+ → Import PDF or pictures</b> and choose what to import:",
              "<b>PDF (write on its pages)</b>: pick a PDF. Each PDF page becomes a page of a new note, "
              "with room to write around and on top of it.",
              "<b>Pictures (one per page)</b>: pick one or more photos; each becomes its own page.",
@@ -346,7 +352,7 @@ FREE_FEATURES = [
              "Password-protected or damaged PDFs cannot be opened.",
          ]),
     dict(num="A5", title="Share and export", group="free",
-         where="In a note: ⋮ → <b>Share or export…</b> (and <b>Export as PDF</b>). For a whole notebook: "
+         where="In a note: ⋮ → <b>Share or export…</b> (and <b>Save as PDF…</b>). For a whole notebook: "
                "long-press it → <b>Share notebook…</b>",
          what="Send a note or a whole notebook to anyone, in the format that suits them.",
          how_to=[
@@ -471,7 +477,7 @@ FREE_FEATURES = [
              "All calculation happens on the phone.",
          ]),
     dict(num="A10", title="Smart ink: neat shapes, tables and handwriting", group="free",
-         where="Shape snapping: note ⋮ → <b>Hold to snap shapes</b>. Clean-up: lasso → <b>Smart</b> → "
+         where="Shape snapping: note ⋮ → <b>Settings…</b> → <b>Hold to snap shapes</b>. Clean-up: lasso → <b>Smart</b> → "
                "<b>Straighten into shapes &amp; tables</b> or <b>Tidy handwriting</b>",
          what="Draw roughly and let the app tidy up: wobbly lines become straight, boxes become rectangles, "
               "rough grids become tables, and uneven writing is levelled.",
@@ -496,7 +502,7 @@ FREE_FEATURES = [
              "Runs entirely on the phone.",
          ]),
     dict(num="A11", title="Focus mode and Pomodoro timer", group="free",
-         where="In a note: the <b>timer</b> button (<b>Focus mode</b>). On the home screen: <b>Today</b>",
+         where="In a note: the <b>timer</b> button (<b>Focus mode</b>). On the bookshelf: the <b>Today</b> tile",
          what="Hide distractions and study in timed sessions with breaks (the Pomodoro technique).",
          how_to=[
              "In a note, tap the timer button. The system bars and note details are hidden and a small pill "
@@ -506,7 +512,7 @@ FREE_FEATURES = [
              "When focus time ends you get an alert (<i>Focus session done — take a 5-minute break</i>); when "
              "the break ends, <i>Break’s over</i>. Every 4th break is a long one.",
              "Control the timer from the notification (Pause, Resume, Skip, Stop), from the pill, or from "
-             "<b>Today</b> on the home screen.",
+             "the <b>Today</b> tile on the bookshelf.",
              "Choose the rhythm in <b>Today</b>: <b>25 / 5 min</b> (long break 15), <b>50 / 10 min</b> "
              "(long break 20, every 3rd), or <b>15 / 3 min</b> (long break 10).",
              "Leave focus mode with the exit button on the pill or the timer button. The timer keeps running "
@@ -520,11 +526,11 @@ FREE_FEATURES = [
              "Today shows how many focus sessions you’ve completed so far today.",
          ]),
     dict(num="A12", title="Today: your review queue", group="free",
-         where="Home screen: <b>Today</b>",
+         where="Bookshelf: the <b>Today</b> tile at the top",
          what="One place that tells you what to study today: the focus timer, flashcards that are due, and "
               "notes that are worth re-reading.",
          how_to=[
-             "Tap <b>Today</b>. The top part is the focus timer (see A11).",
+             "Tap the <b>Today</b> tile. The top part is the focus timer (see A11).",
              "<b>Flashcards</b> shows how many cards are due; tap <b>Review</b> to go through them "
              "(see A15 for how reviewing works).",
              "<b>Look again</b> lists notes you wrote 1, 3, 7, 14, 30 or 60 days ago, e.g. "
@@ -564,7 +570,7 @@ FREE_FEATURES = [
               "Services, or use the microphone key on your keyboard (Gboard) instead."),
     dict(num="A14", title="Privacy: passwords, encryption, the hidden shelf and safe deleting", group="free",
          where="Long-press a book → <b>Protect with password…</b> / <b>Move to hidden shelf</b>. "
-               "Home ⋮ → <b>Hidden shelf</b>",
+               "Bookshelf ⋮ → <b>Hidden shelf</b>",
          what="Keep private notebooks and notes behind a password of their own, and keep some of them off "
               "the bookshelf entirely, on a hidden shelf that only opens with its password. Everything "
               "protected this way is stored encrypted, so it can’t be read without the password even "
@@ -584,9 +590,9 @@ FREE_FEATURES = [
              "<b>Hidden shelf:</b> long-press a notebook or loose note → <b>Move to hidden shelf</b>. The "
              "first time, choose the hidden shelf’s password. Hidden items disappear from the bookshelf, "
              "the lists, search and Today.",
-             "To see them: Home ⋮ → <b>Hidden shelf</b> and enter its password. The shelf looks the same, "
+             "To see them: Bookshelf ⋮ → <b>Hidden shelf</b> and enter its password. The shelf looks the same, "
              "with <i>Hidden notebooks</i> and <i>Hidden notes</i>. Long-press an item → <b>Return to the "
-             "bookshelf</b> to bring it back. The back arrow or the house button leaves the hidden shelf.",
+             "bookshelf</b> to bring it back. The back arrow, or <b>Bookshelf</b> in the bottom bar, leaves the hidden shelf.",
              "Moving something to the hidden shelf asks for the shelf’s password (once per visit), because "
              "hidden notes are encrypted with it.",
              "<b>Change the hidden shelf’s password:</b> open the hidden shelf, then ⋮ → <b>Change hidden "
@@ -632,7 +638,7 @@ FREE_FEATURES = [
               "because the notes are encrypted, nobody (including the app) can open them without it. Choose "
               "ones you will remember."),
     dict(num="A15", title="Review flashcards with spaced repetition", group="free",
-         where="In a note: ⋮ → <b>Review flashcards (n)</b>. Everywhere: home ⋮ → <b>Review flashcards</b>, "
+         where="In a note: ⋮ → <b>Review flashcards (n)</b>. Everywhere: bookshelf ⋮ → <b>Review flashcards</b>, "
                "or <b>Today</b>. These appear only while you have flashcards.",
          what="Flashcards you made with earlier versions of InkNotes stay with their notes. The app shows each "
               "card again at the right moment to fix it in memory.",
@@ -698,21 +704,21 @@ def build(path):
                 "download a model. The table below shows every feature at a glance."), Spacer(1, 10)]
     rows = [["", "Feature", "Where to find it", "Internet?"]]
     overview_free = [
-        ("A1", "Bookshelf, notebooks, tags, favourites", "Home bookshelf and tabs", "No"),
-        ("A2", "Search, including handwriting", "Home → Search", "Once (model)"),
-        ("A3", "Backup to Google Drive", "Home ⋮ → Automatic backup", "For Drive"),
-        ("A4", "Import PDFs and pictures", "Home ⋮ → Import…", "No"),
+        ("A1", "Bookshelf, notebooks, tags, favourites", "Bookshelf, + button, bottom bar", "No"),
+        ("A2", "Search, including handwriting", "Top bar → Search", "Once (model)"),
+        ("A3", "Backup to Google Drive", "Bookshelf → Backup tile", "For Drive"),
+        ("A4", "Import PDFs and pictures", "+ → Import PDF or pictures", "No"),
         ("A5", "Share and export", "Note ⋮ → Share or export…", "No"),
         ("A6", "Audio linked to writing", "Note → microphone", "No"),
         ("A7", "Transcribe recordings", "Note ⋮ → Recordings", "No *"),
         ("A8", "Handwriting to text", "Lasso → Smart", "Once (model)"),
         ("A9", "Maths", "Lasso → Smart → Solve maths", "Once (model)"),
         ("A10", "Smart ink", "Hold pen still; Lasso → Smart", "No"),
-        ("A11", "Focus mode and Pomodoro", "Note → timer; Home → Today", "No"),
-        ("A12", "Today review queue", "Home → Today", "No"),
+        ("A11", "Focus mode and Pomodoro", "Note → timer; Today tile", "No"),
+        ("A12", "Today review queue", "Bookshelf → Today tile", "No"),
         ("A13", "Dictation (speech to text)", "Text bar → microphone", "Phone-dependent"),
-        ("A14", "Passwords, encryption, hidden shelf", "Long-press a book; Home ⋮", "No"),
-        ("A15", "Review flashcards", "Note ⋮; Home ⋮; Today", "No"),
+        ("A14", "Passwords, encryption, hidden shelf", "Long-press a book; Bookshelf ⋮", "No"),
+        ("A15", "Review flashcards", "Note ⋮; Bookshelf ⋮; Today", "No"),
     ]
     rows += [list(r) for r in overview_free]
     t = table(rows, [12 * mm, 62 * mm, 66 * mm, cw - 140 * mm])
@@ -720,22 +726,34 @@ def build(path):
               P("* Transcription runs on the phone, but Android may need to download the speech model for your "
                 "language the first time.", "small"), Spacer(1, 12)]
     story += [P("Finding your way around", "h2")] + bullets([
-        "<b>Home bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
-        "The toolbar has Search, New notebook and Today; the ⋮ menu has Import…, backup, the hidden shelf, "
+        "<b>Bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
+        "At the top are two tiles: <b>Today</b> (focus timer and review) and <b>Backup</b> (it shows when "
+        "the last automatic backup ran). The top bar has Search; its ⋮ menu has just the hidden shelf, "
         "Theme and Privacy policy (and Review flashcards when you have some).",
-        "<b>Privacy policy</b>: Home ⋮ → <b>Privacy policy</b> shows what the app stores, what leaves the "
+        "<b>The + button</b> (bottom right) makes things: a <b>Note</b>, a <b>Notebook</b> (a <b>Section</b> "
+        "inside a notebook) or an import from a PDF or pictures.",
+        "<b>The bottom bar</b> switches between <b>Bookshelf</b>, <b>All notes</b>, <b>Recent</b> and "
+        "<b>Favourites</b>.",
+        "<b>Privacy policy</b>: Bookshelf ⋮ → <b>Privacy policy</b> shows what the app stores, what leaves the "
         "phone (only ML Kit’s handwriting model download and diagnostics, and dictation if your phone’s "
         "speech service is online) and how to delete your data.",
         "<b>Themed icon</b>: on Android 13 and newer, turning on <i>Themed icons</i> in the wallpaper "
         "settings shows InkNotes’ icon in your wallpaper colours.",
-        "<b>Getting back home</b>: from any list or notebook, tap the <b>house</b> button in the top bar or the "
-        "<b>Home</b> tab. Inside a notebook the top bar is tinted in the notebook’s colour.",
-        "<b>Note editor</b>: the toolbar has Undo, Redo, the microphone and the focus timer. Tools "
-        "(pen, highlighter, eraser, text, lasso, shapes, pictures) are along the tool bar; everything else is "
-        "in the ⋮ menu.",
+        "<b>Getting back home</b>: from any list or notebook, tap <b>Bookshelf</b> in the bottom bar. Inside "
+        "a notebook the top bar is tinted in the notebook’s colour, and its ⋮ menu is about that notebook.",
+        "<b>Note editor</b>: the top bar has Undo and Redo (plus the microphone and focus timer when there is "
+        "room). Under it, one short line says when the note was last edited and made. The tool row has pan, "
+        "select, pen, highlighter, eraser, lasso and text, then <b>Insert</b> (a picture or a shape).",
+        "<b>The note’s ⋮ menu</b> is in short groups: recording, focus and flashcards; rename, share and "
+        "<b>Save as PDF…</b>; <b>Page setup…</b> and <b>Settings…</b>; paste and reset zoom; delete.",
+        "<b>Page setup…</b> opens a panel with the page size (infinite canvas, A4 or Letter, portrait or "
+        "landscape), the background (plain, ruled, grid, dots, to-do, Cornell, planner, music), the page "
+        "colour and the header &amp; footer. Changes show on the page straight away.",
+        "<b>Settings…</b> opens a panel of switches: draw with stylus only, hold to snap shapes, spelling "
+        "&amp; auto-correct, dark pages (in dark mode), plus Theme and Keyboard shortcuts.",
         "<b>Lasso → Smart</b>: select ink with the lasso tool, then tap Smart for handwriting, maths and smart-ink "
         "actions.",
-        "On a phone, buttons that don’t fit in the toolbar move into the ⋮ menu with the same names.",
+        "On a phone, the microphone and focus timer move to the top of the ⋮ menu, with the same names.",
     ])
     story += [Spacer(1, 8), P("Permissions the app may ask for", "h2"),
               table([["Permission", "Why", "When it is asked"],

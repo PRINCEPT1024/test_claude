@@ -17,11 +17,77 @@
             android:layout_height="?attr/actionBarSize"
             app:title="@string/app_name" />
 
-        <!-- Notebooks / All / Recent / Favourites / tags -->
-        <HorizontalScrollView
+        <!-- Home dashboard: the two things people come back to, always in view. -->
+        <LinearLayout
+            android:id="@+id/quick_actions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:scrollbars="none">
+            android:baselineAligned="false"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp">
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/tile_today"
+                style="@style/DashboardTile"
+                android:layout_marginEnd="6dp">
+
+                <LinearLayout style="@style/DashboardTileRow">
+
+                    <ImageView
+                        style="@style/DashboardTileIcon"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_today" />
+
+                    <LinearLayout style="@style/DashboardTileText">
+
+                        <TextView
+                            style="@style/DashboardTileTitle"
+                            android:text="@string/today_title" />
+
+                        <TextView
+                            android:id="@+id/tile_today_sub"
+                            style="@style/DashboardTileSub"
+                            android:text="@string/tile_today_sub" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/tile_backup"
+                style="@style/DashboardTile"
+                android:layout_marginStart="6dp">
+
+                <LinearLayout style="@style/DashboardTileRow">
+
+                    <ImageView
+                        style="@style/DashboardTileIcon"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_backup" />
+
+                    <LinearLayout style="@style/DashboardTileText">
+
+                        <TextView
+                            style="@style/DashboardTileTitle"
+                            android:text="@string/backup_title_short" />
+
+                        <TextView
+                            android:id="@+id/tile_backup_sub"
+                            style="@style/DashboardTileSub"
+                            android:text="@string/backup_tile_off" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+
+        <!-- All notes: filter by tag (only when there are tags). -->
+        <HorizontalScrollView
+            android:id="@+id/tag_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none"
+            android:visibility="gone">
 
             <com.google.android.material.chip.ChipGroup
                 android:id="@+id/view_chips"
@@ -36,7 +102,8 @@
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/list"
@@ -52,7 +119,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="#FF1E130B"
+                android:clipToPadding="false"
                 android:overScrollMode="never"
+                android:paddingBottom="88dp"
                 android:visibility="gone" />
 
             <TextView
@@ -66,14 +135,55 @@
                 android:textAppearance="?attr/textAppearanceBodyLarge"
                 android:visibility="gone" />
         </FrameLayout>
+
+        <com.google.android.material.bottomnavigation.BottomNavigationView
+            android:id="@+id/bottom_nav"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:labelVisibilityMode="labeled"
+            app:menu="@menu/home_nav" />
     </LinearLayout>
 
-    <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
-        android:id="@+id/fab_new"
+    <!-- Behind the open + menu: dims the screen; a tap closes the menu. -->
+    <View
+        android:id="@+id/dial_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#99000000"
+        android:clickable="true"
+        android:contentDescription="@string/dial_close"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <!-- The + button and what it opens into (filled in by code). -->
+    <LinearLayout
+        android:id="@+id/dial"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:text="@string/new_note"
-        app:icon="@drawable/ic_add" />
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="96dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="end"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/dial_items"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:gravity="end"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fab_new"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/dial_open"
+            android:tooltipText="@string/dial_open"
+            app:srcCompat="@drawable/ic_add" />
+    </LinearLayout>
 </FrameLayout>

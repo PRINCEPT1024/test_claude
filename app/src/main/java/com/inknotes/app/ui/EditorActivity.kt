@@ -9,9 +9,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.StyleSpan
 import android.util.LruCache
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -407,8 +404,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             refreshOptionsBar()
         }
         group.check(R.id.tool_pen)
-        findViewById<MaterialButton>(R.id.tool_image).setOnClickListener { insertImage() }
-        findViewById<MaterialButton>(R.id.tool_shape).setOnClickListener { insertShape() }
+        findViewById<MaterialButton>(R.id.tool_insert).setOnClickListener { v -> showInsertMenu(v) }
         refreshOptionsBar()
     }
 
@@ -545,6 +541,20 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         if (canvasView.tool == Tool.PAN) findViewById<MaterialButtonToggleGroup>(R.id.tool_group).check(R.id.tool_select)
     }
 
+    /** The tool row's Insert button: a picture or a shape. */
+    private fun showInsertMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, R.string.insert_image).setIcon(R.drawable.ic_image)
+            menu.add(0, 2, 1, R.string.insert_shape).setIcon(R.drawable.ic_shapes)
+            if (android.os.Build.VERSION.SDK_INT >= 29) setForceShowIcon(true)
+            setOnMenuItemClickListener {
+                if (it.itemId == 1) insertImage() else insertShape()
+                true
+            }
+            show()
+        }
+    }
+
     private fun insertShape() {
         if (doc == null) return
         leaveMoveOnlyMode()
@@ -653,41 +663,19 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(R.id.action_undo)?.let { it.isEnabled = canUndo; it.icon?.alpha = if (canUndo) 255 else 90 }
         menu.findItem(R.id.action_redo)?.let { it.isEnabled = canRedo; it.icon?.alpha = if (canRedo) 255 else 90 }
-        menu.findItem(R.id.action_stylus_only)?.isChecked = canvasView.stylusOnly
-        menu.findItem(R.id.action_shape_snap)?.isChecked = canvasView.shapeSnap
         menu.findItem(R.id.action_record)?.let {
             val rec = audio.isRecording
             it.setTitle(if (rec) R.string.rec_stop else R.string.rec_start)
             it.setIcon(if (rec) R.drawable.ic_stop else R.drawable.ic_mic)
         }
-        menu.findItem(R.id.action_spellcheck)?.isChecked = textController.editor.spellCheck
         menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
         menu.findItem(R.id.action_focus)?.setTitle(if (::focusPill.isInitialized && focusPill.isOn) R.string.focus_exit else R.string.focus_mode)
+        menu.findItem(R.id.action_recordings)?.isVisible = doc?.recordings?.isNotEmpty() == true
         menu.findItem(R.id.study_review)?.let {
             it.isVisible = noteCardCount > 0
             it.title = getString(R.string.study_review_cards, noteCardCount)
         }
-        menu.findItem(R.id.action_dark_pages)?.let {
-            // Only matters while the app is dark.
-            it.isVisible = ThemeSettings.isNight(this)
-            it.isChecked = ThemeSettings.darkPagesEnabled(this)
-        }
-        menu.findItem(layoutMenuId(doc?.layout ?: PageLayout.INFINITE))?.isChecked = true
-        // A PDF's pages need sheets to sit on.
-        menu.findItem(R.id.layout_infinite)?.isEnabled = doc?.pdf == null
-        val bg = doc?.background
-        menu.findItem(
-            when (bg) {
-                PageBackground.PLAIN -> R.id.bg_plain
-                PageBackground.GRID -> R.id.bg_grid
-                PageBackground.DOTS -> R.id.bg_dots
-                PageBackground.TODO -> R.id.bg_todo
-                PageBackground.CORNELL -> R.id.bg_cornell
-                PageBackground.PLANNER -> R.id.bg_planner
-                PageBackground.MUSIC -> R.id.bg_music
-                else -> R.id.bg_ruled
-            }
-        )?.isChecked = true
+        androidx.core.view.MenuCompat.setGroupDividerEnabled(menu, true)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -696,63 +684,81 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_undo -> { textController.finish(); canvasView.undo() }
             R.id.action_redo -> { textController.finish(); canvasView.redo() }
             R.id.action_rename -> showRenameDialog()
-            R.id.action_stylus_only -> setStylusOnly(!canvasView.stylusOnly)
-            R.id.action_shape_snap -> {
-                canvasView.shapeSnap = !canvasView.shapeSnap
-                prefs.edit().putBoolean(KEY_SHAPE_SNAP, canvasView.shapeSnap).apply()
-                invalidateOptionsMenu()
-                if (canvasView.shapeSnap) Snackbar.make(canvasView, R.string.shape_snap_hint, Snackbar.LENGTH_LONG).show()
-            }
             R.id.action_reset_view -> canvasView.resetView()
-            R.id.action_page_color -> showPaperColorDialog()
-            R.id.action_record -> { textController.finish(); audio.toggleRecording() }
+            R.id.action_record -> { textController.finish(); audio.toggleRecording(); invalidateOptionsMenu() }
             R.id.action_recordings -> { textController.finish(); audio.showRecordings() }
             R.id.study_review -> reviewFlashcards()
             R.id.action_focus -> { textController.finish(); focusPill.toggle(); invalidateOptionsMenu() }
-            R.id.action_header_footer -> showHeaderFooterDialog()
-            R.id.action_shortcuts -> requestShowKeyboardShortcuts()
-            R.id.action_spellcheck -> {
-                val on = !textController.editor.spellCheck
-                textController.editor.spellCheck = on
-                prefs.edit().putBoolean(KEY_SPELLCHECK, on).apply()
-                if (on && !AutoCorrector.isSpellCheckerAvailable(this)) showSpellCheckerOff()
-                else Snackbar.make(canvasView, if (on) R.string.spellcheck_on else R.string.spellcheck_off, Snackbar.LENGTH_LONG).show()
-                invalidateOptionsMenu()
-            }
+            R.id.action_page_setup -> showPageSetup()
+            R.id.action_settings -> showEditorSettings()
             R.id.action_paste -> paste()
-            R.id.action_theme -> { textController.finish(); ThemeSettings.showDialog(this) }
-            R.id.action_dark_pages -> {
-                ThemeSettings.setDarkPagesEnabled(this, !ThemeSettings.darkPagesEnabled(this))
-                applyDarkPages()
-                invalidateOptionsMenu()
-            }
-            R.id.bg_plain -> setBackgroundStyle(PageBackground.PLAIN)
-            R.id.bg_ruled -> setBackgroundStyle(PageBackground.RULED)
-            R.id.bg_grid -> setBackgroundStyle(PageBackground.GRID)
-            R.id.bg_dots -> setBackgroundStyle(PageBackground.DOTS)
-            R.id.bg_todo -> setBackgroundStyle(PageBackground.TODO)
-            R.id.bg_cornell -> setBackgroundStyle(PageBackground.CORNELL)
-            R.id.bg_planner -> setBackgroundStyle(PageBackground.PLANNER)
-            R.id.bg_music -> setBackgroundStyle(PageBackground.MUSIC)
             R.id.action_delete_note -> confirmDeleteNote()
             R.id.action_export_pdf -> { textController.finish(); canvasView.cancelCrop(); startPdfExport() }
             R.id.action_share -> { textController.finish(); canvasView.cancelCrop(); shareNote() }
-            R.id.layout_infinite -> changeLayout(PageLayout.INFINITE)
-            R.id.layout_a4_portrait -> changeLayout(PageLayout.A4_PORTRAIT)
-            R.id.layout_a4_landscape -> changeLayout(PageLayout.A4_LANDSCAPE)
-            R.id.layout_letter_portrait -> changeLayout(PageLayout.LETTER_PORTRAIT)
-            R.id.layout_letter_landscape -> changeLayout(PageLayout.LETTER_LANDSCAPE)
             else -> return super.onOptionsItemSelected(item)
         }
         return true
     }
 
-    private fun layoutMenuId(layout: PageLayout) = when (layout) {
-        PageLayout.INFINITE -> R.id.layout_infinite
-        PageLayout.A4_PORTRAIT -> R.id.layout_a4_portrait
-        PageLayout.A4_LANDSCAPE -> R.id.layout_a4_landscape
-        PageLayout.LETTER_PORTRAIT -> R.id.layout_letter_portrait
-        PageLayout.LETTER_LANDSCAPE -> R.id.layout_letter_landscape
+    /** ⋮ → Page setup…: size, background, paper colour, header and footer, in one place. */
+    private fun showPageSetup() {
+        val d = doc ?: return
+        textController.finish()
+        canvasView.cancelCrop()
+        val layouts = PageLayout.entries
+        val layoutNames = listOf(
+            R.string.layout_infinite, R.string.layout_a4_portrait, R.string.layout_a4_landscape,
+            R.string.layout_letter_portrait, R.string.layout_letter_landscape,
+        ).map(::getString)
+        val backgrounds = PageBackground.entries
+        val backgroundNames = listOf(
+            R.string.bg_plain, R.string.bg_ruled, R.string.bg_grid, R.string.bg_dots,
+            R.string.bg_todo, R.string.bg_cornell, R.string.bg_planner, R.string.bg_music,
+        ).map(::getString)
+        OptionSheet(this, getString(R.string.page_setup_title))
+            .section(getString(R.string.page_size))
+            // A PDF's pages need sheets to sit on.
+            .choices(
+                layoutNames, layouts.indexOf(d.layout), enabled = { d.pdf == null || layouts[it].isPaged },
+                note = if (d.pdf != null) getString(R.string.page_size_pdf_note) else null,
+            ) { changeLayout(layouts[it]) }
+            .section(getString(R.string.page_background))
+            .choices(backgroundNames, backgrounds.indexOf(d.background)) { setBackgroundStyle(backgrounds[it]) }
+            .section(null)
+            .action(getString(R.string.page_color), icon = R.drawable.ic_palette) { showPaperColorDialog() }
+            .action(getString(R.string.header_footer), icon = R.drawable.ic_header_footer) { showHeaderFooterDialog() }
+            .show()
+    }
+
+    /** ⋮ → Settings…: the editor's switches, the theme and the keyboard shortcuts. */
+    private fun showEditorSettings() {
+        textController.finish()
+        val sheet = OptionSheet(this, getString(R.string.editor_settings_title))
+            .section(getString(R.string.settings_writing))
+            .toggle(getString(R.string.stylus_only), getString(R.string.stylus_only_sub), R.drawable.ic_edit, canvasView.stylusOnly) {
+                setStylusOnly(it)
+            }
+            .toggle(getString(R.string.shape_snap), getString(R.string.shape_snap_sub), R.drawable.ic_shapes, canvasView.shapeSnap) { on ->
+                canvasView.shapeSnap = on
+                prefs.edit().putBoolean(KEY_SHAPE_SNAP, on).apply()
+            }
+            .toggle(getString(R.string.spellcheck), getString(R.string.spellcheck_sub), R.drawable.ic_text, textController.editor.spellCheck) { on ->
+                textController.editor.spellCheck = on
+                prefs.edit().putBoolean(KEY_SPELLCHECK, on).apply()
+                if (on && !AutoCorrector.isSpellCheckerAvailable(this)) showSpellCheckerOff()
+            }
+            .section(getString(R.string.settings_appearance))
+            .action(getString(R.string.theme), icon = R.drawable.ic_palette) { ThemeSettings.showDialog(this) }
+        // Only matters while the app is dark.
+        if (ThemeSettings.isNight(this)) {
+            sheet.toggle(getString(R.string.dark_pages), getString(R.string.dark_pages_sub), R.drawable.ic_dark_mode, ThemeSettings.darkPagesEnabled(this)) { on ->
+                ThemeSettings.setDarkPagesEnabled(this, on)
+                applyDarkPages()
+            }
+        }
+        sheet.section(null)
+            .action(getString(R.string.keyboard_shortcuts), icon = R.drawable.ic_keyboard) { requestShowKeyboardShortcuts() }
+            .show()
     }
 
     /** New notes start with whichever layout the user picked most recently. */
@@ -1074,24 +1080,29 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     /** "Created <date, time> · Modified <date, time>", in the user's date and 12/24 h format. */
     private fun updateNoteInfo() {
         val d = doc ?: return
-        val created = getString(R.string.note_created)
-        val modified = getString(R.string.note_modified)
-        val text = getString(R.string.note_dates, created, formatDateTime(d.createdAt), modified, formatDateTime(d.updatedAt))
-        val styled = SpannableStringBuilder(text)
-        // Labels slightly bolder than the dates.
-        for (label in arrayOf(created, modified)) {
-            val start = text.indexOf(label).takeIf { it >= 0 } ?: continue
-            styled.setSpan(StyleSpan(android.graphics.Typeface.BOLD), start, start + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // One short line: when it was last changed (with the time), and the day it was made.
+        val text = getString(R.string.note_dates_short, formatDateTime(d.updatedAt), formatDate(d.createdAt))
+        if (noteInfo.text.toString() != text) {
+            noteInfo.text = text
+            noteInfo.contentDescription = getString(
+                R.string.note_dates, getString(R.string.note_modified), formatDateTime(d.updatedAt),
+                getString(R.string.note_created), formatDateTime(d.createdAt),
+            )
         }
-        if (noteInfo.text.toString() != text) noteInfo.text = styled
     }
 
     private val dateTimeFormat: SimpleDateFormat by lazy {
-        val skeleton = if (android.text.format.DateFormat.is24HourFormat(this)) "EEEdMMMyyyyHHmm" else "EEEdMMMyyyyhmma"
+        val skeleton = if (android.text.format.DateFormat.is24HourFormat(this)) "dMMMyyyyHHmm" else "dMMMyyyyhmma"
         SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), Locale.getDefault())
     }
 
     private fun formatDateTime(time: Long): String = dateTimeFormat.format(Date(time))
+
+    private val dateFormat: SimpleDateFormat by lazy {
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "dMMMyyyy"), Locale.getDefault())
+    }
+
+    private fun formatDate(time: Long): String = dateFormat.format(Date(time))
 
     private fun showPaperColorDialog() {
         val d = doc ?: return

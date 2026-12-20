@@ -32,8 +32,6 @@
     <string name="nothing_to_paste">Nothing to paste</string>
     <string name="saved">Saved</string>
     <string name="spellcheck">Spelling &amp; auto-correct</string>
-    <string name="spellcheck_on">Spell check and auto-correct on</string>
-    <string name="spellcheck_off">Spell check and auto-correct off</string>
     <string name="spellchecker_off">Android\'s spell checker is off, so only common typos and capitals are fixed. Turn on Settings › System › Keyboard (or Languages) › Spell checker for full spell check.</string>
     <string name="open_settings">Settings</string>
     <string name="keyboard_shortcuts">Keyboard shortcuts</string>
@@ -67,7 +65,6 @@
     <string name="redo">Redo</string>
     <string name="undo_short">Undo</string>
     <string name="stylus_only">Draw with stylus only</string>
-    <string name="page_style">Page style</string>
     <string name="bg_plain">Plain</string>
     <string name="bg_ruled">Ruled</string>
     <string name="bg_grid">Grid</string>
@@ -118,7 +115,6 @@
         <item quantity="one">PDF exported (%d page)</item>
         <item quantity="other">PDF exported (%d pages)</item>
     </plurals>
-    <string name="page_layout">Page layout</string>
     <string name="layout_infinite">Infinite canvas</string>
     <string name="layout_a4_portrait">A4 portrait</string>
     <string name="layout_a4_landscape">A4 landscape</string>
@@ -187,9 +183,6 @@
     <string name="shape_needs_outline_or_fill">A shape needs an outline or a fill, or it would be invisible</string>
 
     <!-- Library -->
-    <string name="view_home">Home</string>
-    <string name="home">Home</string>
-    <string name="home_subtitle">Your bookshelf</string>
     <string name="in_notebook">Notebook</string>
     <string name="in_section">Section of %s</string>
     <string name="shelf_notebooks">Notebooks</string>
@@ -228,7 +221,6 @@
     <string name="shelf_notebook_desc">%1$s, notebook, %2$s</string>
     <string name="shelf_note_desc">%s, note</string>
     <string name="shelf_note_fav_desc">%s, note, favourite</string>
-    <string name="view_notebooks">Notebooks</string>
     <string name="view_all">All notes</string>
     <string name="view_recent">Recent</string>
     <string name="view_favorites">Favourites</string>
@@ -297,7 +289,6 @@
     <string name="restore_failed">Couldn’t restore: %s</string>
 
     <!-- PDF import and sharing -->
-    <string name="import_pdf">Import…</string>
     <string name="import_title">Import as a new note</string>
     <string name="import_kind_pdf">PDF (write on its pages)</string>
     <string name="import_kind_pictures">Pictures (one per page)</string>
@@ -368,7 +359,6 @@
 
     <!-- Smart ink -->
     <string name="shape_snap">Hold to snap shapes</string>
-    <string name="shape_snap_hint">Draw a line, box, circle, triangle or arrow and hold the pen still for a moment to make it neat</string>
     <string name="smart_shapes">Straighten into shapes &amp; tables</string>
     <string name="smart_tidy_writing">Tidy handwriting</string>
     <string name="smart_no_shapes">No shapes found in the selection</string>
@@ -530,4 +520,44 @@
     <string name="privacy_policy_online">Open online</string>
     <!-- Address of the published policy (docs/privacy_policy.html), e.g. https://sites.google.com/view/…; empty until published. -->
     <string name="privacy_policy_url" translatable="false"></string>
+
+    <!-- Home: bottom bar, dashboard and the + menu -->
+    <string name="nav_shelf">Bookshelf</string>
+    <string name="tile_today_sub">Plan, focus, review</string>
+    <string name="backup_title">Backup &amp; restore</string>
+    <string name="backup_title_short">Backup</string>
+    <string name="backup_tile_off">Not set up yet</string>
+    <string name="backup_tile_auto">Daily · last %s</string>
+    <string name="backup_tile_pending">Daily · first one soon</string>
+    <string name="backup_tile_error">Needs attention</string>
+    <string name="backup_now_sub">Save everything to a file you choose</string>
+    <string name="auto_backup_row">Automatic backup</string>
+    <string name="auto_backup_row_off">Off · keep a daily copy in Drive or any folder</string>
+    <string name="auto_backup_row_on">On · %1$s · last %2$s</string>
+    <string name="restore_sub">Bring notes back from a backup file</string>
+    <string name="dial_open">Create</string>
+    <string name="dial_close">Close</string>
+    <string name="dial_note">Note</string>
+    <string name="dial_notebook">Notebook</string>
+    <string name="dial_section">Section</string>
+    <string name="dial_import">Import PDF or pictures</string>
+    <string name="tags_all">All</string>
+
+    <!-- Editor: grouped options -->
+    <string name="page_setup">Page setup…</string>
+    <string name="page_setup_title">Page setup</string>
+    <string name="page_size">Page size</string>
+    <string name="page_background">Background</string>
+    <string name="page_size_pdf_note">Imported PDFs always use pages.</string>
+    <string name="editor_settings">Settings…</string>
+    <string name="editor_settings_title">Settings</string>
+    <string name="settings_writing">Writing</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="shape_snap_sub">Hold the pen still at the end of a stroke to turn it into a shape</string>
+    <string name="stylus_only_sub">Fingers scroll and zoom; only the pen draws</string>
+    <string name="spellcheck_sub">In text boxes</string>
+    <string name="dark_pages_sub">Show pages dark while the app is dark</string>
+    <string name="save_pdf">Save as PDF…</string>
+    <string name="insert">Insert</string>
+    <string name="note_dates_short">Edited %1$s  ·  Created %2$s</string>
 </resources>

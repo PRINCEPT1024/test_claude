@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The home screen's bar: search, and a short ⋮ menu. Making things is on the + button,
+  Today and Backup are tiles on the bookshelf, and the places are at the bottom.
+  Inside a notebook, the notebook's own options are added to ⋮ by code.
+-->
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
-
-    <item
-        android:id="@+id/action_home"
-        android:icon="@drawable/ic_home"
-        android:title="@string/home"
-        android:visible="false"
-        app:showAsAction="always" />
 
     <item
         android:id="@+id/action_search"
@@ -16,62 +14,34 @@
         app:actionViewClass="androidx.appcompat.widget.SearchView"
         app:showAsAction="always|collapseActionView" />
 
-    <item
-        android:id="@+id/action_new_folder"
-        android:icon="@drawable/ic_folder_add"
-        android:title="@string/new_notebook"
-        app:showAsAction="ifRoom" />
+    <group android:id="@+id/group_app">
+        <item
+            android:id="@+id/action_review"
+            android:title="@string/cards_review_all"
+            android:visible="false"
+            app:showAsAction="never" />
 
-    <item
-        android:id="@+id/action_today"
-        android:icon="@drawable/ic_today"
-        android:title="@string/today_title"
-        app:showAsAction="ifRoom" />
+        <item
+            android:id="@+id/action_hidden_shelf"
+            android:title="@string/hidden_shelf"
+            app:showAsAction="never" />
 
-    <item
-        android:id="@+id/action_review"
-        android:title="@string/cards_review_all"
-        android:visible="false"
-        app:showAsAction="never" />
+        <item
+            android:id="@+id/action_hidden_password"
+            android:title="@string/hidden_password_change"
+            android:visible="false"
+            app:showAsAction="never" />
+    </group>
 
-    <item
-        android:id="@+id/action_import_pdf"
-        android:title="@string/import_pdf"
-        app:showAsAction="never" />
+    <group android:id="@+id/group_settings">
+        <item
+            android:id="@+id/action_theme"
+            android:title="@string/theme"
+            app:showAsAction="never" />
 
-    <item
-        android:id="@+id/action_backup"
-        android:title="@string/backup_now"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_auto_backup"
-        android:title="@string/auto_backup"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_restore"
-        android:title="@string/restore_backup"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_hidden_shelf"
-        android:title="@string/hidden_shelf"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_hidden_password"
-        android:title="@string/hidden_password_change"
-        android:visible="false"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_theme"
-        android:title="@string/theme"
-        app:showAsAction="never" />
-
-    <item
-        android:id="@+id/action_privacy"
-        android:title="@string/privacy_policy"
-        app:showAsAction="never" />
+        <item
+            android:id="@+id/action_privacy"
+            android:title="@string/privacy_policy"
+            app:showAsAction="never" />
+    </group>
 </menu>

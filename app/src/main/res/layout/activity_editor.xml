@@ -20,7 +20,8 @@
         android:layout_height="wrap_content"
         android:drawablePadding="6dp"
         android:gravity="center_vertical"
-        android:maxLines="2"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:paddingStart="16dp"
         android:paddingEnd="16dp"
         android:paddingBottom="6dp"
@@ -100,23 +101,23 @@
                     app:icon="@drawable/ic_text" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
+            <!-- Insert: a picture or a shape (one button, so the row fits a phone). -->
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/tool_image"
+                android:id="@+id/tool_insert"
                 style="@style/Widget.Material3.Button.TonalButton.Icon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:text="@string/insert_image"
-                app:icon="@drawable/ic_image" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/tool_shape"
-                style="@style/Widget.Material3.Button.TonalButton.Icon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginStart="8dp"
-                android:text="@string/insert_shape"
-                app:icon="@drawable/ic_shapes" />
+                android:contentDescription="@string/insert"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="48dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:tooltipText="@string/insert"
+                app:icon="@drawable/ic_add_box"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp" />
         </LinearLayout>
     </HorizontalScrollView>
 

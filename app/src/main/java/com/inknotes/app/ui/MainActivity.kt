@@ -40,7 +40,8 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipDrawable
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.inknotes.app.R
 import com.inknotes.app.model.Srs
@@ -77,7 +78,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var emptyView: TextView
     private lateinit var toolbar: MaterialToolbar
     private lateinit var chips: ChipGroup
-    private lateinit var fab: ExtendedFloatingActionButton
+    private lateinit var fab: FloatingActionButton
+    private lateinit var bottomNav: BottomNavigationView
+    private lateinit var quickActions: View
+    private lateinit var tagScroll: View
+    private lateinit var dialItems: LinearLayout
+    private lateinit var dialScrim: View
+    /** Where back goes from a notebook opened from a list (the bookshelf when opened there). */
+    private var folderReturn = Mode.HOME
     private lateinit var list: RecyclerView
     private lateinit var shelf: RecyclerView
     private lateinit var shelfAdapter: ShelfAdapter
@@ -115,6 +123,7 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) {
                 AutoBackup.enable(this, uri)
                 snack(getString(R.string.auto_backup_on_msg, displayName(uri)))
+                renderDashboard()
             }
         }
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -163,12 +172,18 @@ class MainActivity : AppCompatActivity() {
         emptyView = findViewById(R.id.empty)
         chips = findViewById(R.id.view_chips)
         fab = findViewById(R.id.fab_new)
+        bottomNav = findViewById(R.id.bottom_nav)
+        quickActions = findViewById(R.id.quick_actions)
+        tagScroll = findViewById(R.id.tag_scroll)
+        dialItems = findViewById(R.id.dial_items)
+        dialScrim = findViewById(R.id.dial_scrim)
 
         savedInstanceState?.let {
             mode = runCatching { Mode.valueOf(it.getString(STATE_MODE, "")) }.getOrDefault(Mode.HOME)
             folderId = it.getString(STATE_FOLDER)
             tag = it.getString(STATE_TAG)
             fromHome = it.getBoolean(STATE_FROM_HOME, false)
+            folderReturn = runCatching { Mode.valueOf(it.getString(STATE_RETURN, "")) }.getOrDefault(Mode.HOME)
             it.getStringArrayList(STATE_OPEN_SECTIONS)?.forEach { s ->
                 runCatching { Shelf.Section.valueOf(s) }.getOrNull()?.let(openSections::add)
             }
@@ -189,14 +204,28 @@ class MainActivity : AppCompatActivity() {
         list.layoutManager = grid
         list.adapter = adapter
 
-        fab.setOnClickListener { newNote() }
+        fab.setOnClickListener { if (dialOpen) closeDial() else openDial() }
+        dialScrim.setOnClickListener { closeDial() }
+        findViewById<View>(R.id.tile_today).setOnClickListener { showToday() }
+        findViewById<View>(R.id.tile_backup).setOnClickListener { showBackupSheet() }
+        bottomNav.setOnItemSelectedListener { item -> goTo(item.itemId); true }
+        bottomNav.setOnItemReselectedListener { item -> goTo(item.itemId) }
+        // The + menu sits just above the bottom bar.
+        bottomNav.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val dial = findViewById<View>(R.id.dial)
+            val lp = dial.layoutParams as FrameLayout.LayoutParams
+            val want = (bottom - top) + (16 * resources.displayMetrics.density).toInt()
+            if (v.isShown && lp.bottomMargin != want) { lp.bottomMargin = want; dial.layoutParams = lp }
+        }
         onBackPressedDispatcher.addCallback(this, upCallback)
+        onBackPressedDispatcher.addCallback(this, dialCallback)
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_TODAY, false)) showToday()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_FROM_HOME, fromHome)
+        outState.putString(STATE_RETURN, folderReturn.name)
         outState.putStringArrayList(STATE_OPEN_SECTIONS, ArrayList(openSections.map { it.name }))
         outState.putString(STATE_MODE, mode.name)
         outState.putString(STATE_FOLDER, folderId)
@@ -291,7 +320,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        renderChips()
+        // The list of every notebook is the bookshelf itself.
+        if (mode == Mode.NOTEBOOKS && folderId == null) { mode = Mode.HOME; fromHome = false }
+        renderTags()
+        renderNav()
+        renderDashboard()
         renderToolbar()
         keepPrivateScreenSecure()
         val rows = ArrayList<Row>()
@@ -421,7 +454,7 @@ class MainActivity : AppCompatActivity() {
             toolbar.background = toolbarBackground
         } else {
             toolbar.title = getString(R.string.app_name)
-            toolbar.subtitle = if (mode == Mode.HOME && query.isBlank()) getString(R.string.home_subtitle) else null
+            toolbar.subtitle = null
             toolbar.navigationIcon = null
             toolbar.background = toolbarBackground
         }
@@ -520,39 +553,25 @@ class MainActivity : AppCompatActivity() {
         shelf.scrollToPosition(0)
     }
 
-    private fun renderChips() {
+    /** All notes: a row of tag filters ("All", then each tag), shown only when there are tags. */
+    private fun renderTags() {
         val tags = visibleTags()
+        tagScroll.isVisible = (mode == Mode.ALL || mode == Mode.TAG) && query.isBlank() && tags.isNotEmpty()
         if (chips.childCount == 0 || tags != shownTags) {
             shownTags = tags
             chips.setOnCheckedStateChangeListener(null)
             chips.removeAllViews()
-            addChip(R.id.chip_home, getString(R.string.view_home))
-            addChip(R.id.chip_notebooks, getString(R.string.view_notebooks))
-            addChip(R.id.chip_all, getString(R.string.view_all))
-            addChip(R.id.chip_recent, getString(R.string.view_recent))
-            addChip(R.id.chip_favorites, getString(R.string.view_favorites))
+            addChip(R.id.chip_all, getString(R.string.tags_all))
             tags.forEachIndexed { i, t -> addChip(TAG_CHIP_BASE + i, "#$t") }
         }
-        val checked = when (mode) {
-            Mode.HOME -> R.id.chip_home
-            Mode.NOTEBOOKS -> R.id.chip_notebooks
-            Mode.ALL -> R.id.chip_all
-            Mode.RECENT -> R.id.chip_recent
-            Mode.FAVORITES -> R.id.chip_favorites
-            Mode.TAG -> TAG_CHIP_BASE + shownTags.indexOfFirst { it.equals(tag, ignoreCase = true) }.coerceAtLeast(0)
-        }
+        val checked = if (mode == Mode.TAG) TAG_CHIP_BASE + shownTags.indexOfFirst { it.equals(tag, ignoreCase = true) }.coerceAtLeast(0)
+        else R.id.chip_all
         chips.setOnCheckedStateChangeListener(null)
         chips.check(checked)
         chips.setOnCheckedStateChangeListener { _, ids ->
             val id = ids.firstOrNull() ?: return@setOnCheckedStateChangeListener
-            when (id) {
-                R.id.chip_home -> { goHome(); return@setOnCheckedStateChangeListener }
-                R.id.chip_notebooks -> { mode = Mode.NOTEBOOKS; fromHome = false; folderId = null; hiddenView = false }
-                R.id.chip_all -> mode = Mode.ALL
-                R.id.chip_recent -> mode = Mode.RECENT
-                R.id.chip_favorites -> mode = Mode.FAVORITES
-                else -> { mode = Mode.TAG; tag = shownTags.getOrNull(id - TAG_CHIP_BASE) }
-            }
+            if (id == R.id.chip_all) { mode = Mode.ALL; tag = null }
+            else { mode = Mode.TAG; tag = shownTags.getOrNull(id - TAG_CHIP_BASE) }
             render()
         }
     }
@@ -567,12 +586,160 @@ class MainActivity : AppCompatActivity() {
         chips.addView(chip)
     }
 
+    /** The bottom bar shows which place this is (a notebook belongs to where it was opened from). */
+    private fun navItemFor(m: Mode): Int = when (m) {
+        Mode.HOME -> R.id.nav_shelf
+        Mode.NOTEBOOKS -> navItemFor(if (folderReturn == Mode.NOTEBOOKS) Mode.HOME else folderReturn)
+        Mode.ALL, Mode.TAG -> R.id.nav_all
+        Mode.RECENT -> R.id.nav_recent
+        Mode.FAVORITES -> R.id.nav_favorites
+    }
+
+    private var syncingNav = false
+
+    private fun renderNav() {
+        val want = navItemFor(mode)
+        if (bottomNav.selectedItemId != want) {
+            syncingNav = true
+            bottomNav.selectedItemId = want
+            syncingNav = false
+        }
+    }
+
+    /** A place on the bottom bar: its list, from the top (search and the hidden shelf are left). */
+    private fun goTo(itemId: Int) {
+        if (syncingNav) return
+        closeDial()
+        if (itemId == R.id.nav_shelf) { goHome(); return }
+        hiddenView = false
+        folderId = null
+        fromHome = false
+        mode = when (itemId) {
+            R.id.nav_recent -> Mode.RECENT
+            R.id.nav_favorites -> Mode.FAVORITES
+            else -> Mode.ALL
+        }
+        tag = null
+        if (query.isNotBlank()) {
+            query = ""
+            searchItem?.collapseActionView()
+        }
+        render()
+        list.scrollToPosition(0)
+    }
+
+    /** The bookshelf's tiles: Today, and Backup with how it stands. */
+    private fun renderDashboard() {
+        quickActions.isVisible = mode == Mode.HOME && !hiddenView && query.isBlank()
+        if (!quickActions.isVisible) return
+        val target = AutoBackup.target(this)
+        val last = AutoBackup.lastBackupAt(this)
+        findViewById<TextView>(R.id.tile_backup_sub).text = when {
+            target == null -> getString(R.string.backup_tile_off)
+            AutoBackup.lastError(this) != null -> getString(R.string.backup_tile_error)
+            last > 0 -> getString(R.string.backup_tile_auto, relative(last))
+            else -> getString(R.string.backup_tile_pending)
+        }
+    }
+
+    // ------------------------------------------------------------------ the + menu
+
+    private var dialOpen = false
+
+    private val dialCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeDial()
+    }
+
+    private data class DialAction(val label: Int, val icon: Int, val run: () -> Unit)
+
+    /** What + makes here: inside a notebook a note or a section; elsewhere a note or a notebook. */
+    private fun dialActions(): List<DialAction> {
+        val inFolder = mode == Mode.NOTEBOOKS && folderId != null && query.isBlank()
+        val folder = if (inFolder) library.folder(folderId) else null
+        return buildList {
+            add(DialAction(R.string.dial_import, R.drawable.ic_import) { showImportDialog() })
+            when {
+                folder == null -> add(DialAction(R.string.dial_notebook, R.drawable.ic_notebook) { showFolderDialog(null, null) })
+                // Sections go one level deep.
+                folder.parentId == null -> add(DialAction(R.string.dial_section, R.drawable.ic_folder_add) { showFolderDialog(null, folder.id) })
+            }
+            add(DialAction(R.string.dial_note, R.drawable.ic_edit) { newNote() })
+        }
+    }
+
+    private fun openDial() {
+        val density = resources.displayMetrics.density
+        dialItems.removeAllViews()
+        val actions = dialActions()
+        actions.forEachIndexed { i, a ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END
+                setPadding(0, 0, (4 * density).toInt(), (14 * density).toInt())
+                clipChildren = false
+                clipToPadding = false
+            }
+            val label = TextView(this).apply {
+                setText(a.label)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+                val pad = (12 * density).toInt()
+                setPadding(pad, (6 * density).toInt(), pad, (6 * density).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 8 * density
+                    setColor(com.google.android.material.color.MaterialColors.getColor(dialItems, com.google.android.material.R.attr.colorSurfaceContainerHigh))
+                }
+                elevation = 3 * density
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val mini = FloatingActionButton(this).apply {
+                size = FloatingActionButton.SIZE_MINI
+                setImageResource(a.icon)
+                contentDescription = getString(a.label)
+                compatElevation = 4 * density
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = (12 * density).toInt() }
+            row.addView(label)
+            row.addView(mini, lp)
+            val go = View.OnClickListener { closeDial(); a.run() }
+            label.setOnClickListener(go)
+            mini.setOnClickListener(go)
+            dialItems.addView(row)
+            // Rise in from the + button, the nearest first.
+            row.alpha = 0f
+            row.translationY = 24 * density
+            row.animate().alpha(1f).translationY(0f).setStartDelay(((actions.size - 1 - i) * 30).toLong()).setDuration(160).start()
+        }
+        dialItems.isVisible = true
+        dialScrim.alpha = 0f
+        dialScrim.isVisible = true
+        dialScrim.animate().alpha(1f).setDuration(160).start()
+        fab.setImageResource(R.drawable.ic_close)
+        fab.contentDescription = getString(R.string.dial_close)
+        dialOpen = true
+        dialCallback.isEnabled = true
+    }
+
+    private fun closeDial() {
+        if (!dialOpen) return
+        dialOpen = false
+        dialCallback.isEnabled = false
+        dialItems.isVisible = false
+        dialScrim.isVisible = false
+        fab.setImageResource(R.drawable.ic_add)
+        fab.contentDescription = getString(R.string.dial_open)
+    }
+
     /** Back: out of a section, out of a notebook (to the shelf if it came from there), then home. */
     private fun goUp() {
         if (mode == Mode.NOTEBOOKS && folderId != null) {
             val parent = library.folder(folderId)?.parentId
-            if (parent == null && fromHome) {
-                backToShelf()
+            if (parent == null) {
+                // Back to the list the notebook was opened from.
+                if (fromHome || folderReturn == Mode.HOME) { backToShelf(); return }
+                mode = folderReturn
+                folderId = null
+                render()
                 return
             }
             folderId = parent
@@ -589,8 +756,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFolder(f: Folder, fromShelf: Boolean) {
+        closeDial()
         if (fromShelf) fromHome = true
         else if (mode != Mode.NOTEBOOKS) fromHome = false
+        if (mode != Mode.NOTEBOOKS) folderReturn = if (fromShelf || query.isNotBlank()) Mode.HOME else mode
         mode = Mode.NOTEBOOKS
         folderId = f.id
         if (query.isNotBlank()) {
@@ -737,15 +906,17 @@ class MainActivity : AppCompatActivity() {
         val p = library.placement(note.id)
         val locks = library.noteLocks(note.id)
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, R.string.rename_and_author)
-            menu.add(0, 2, 1, R.string.move_to)
-            menu.add(0, 3, 2, R.string.edit_tags)
-            menu.add(0, 4, 3, if (p.favorite) R.string.unfavorite else R.string.favorite)
-            menu.add(0, 6, 4, R.string.share_as)
-            menu.add(0, 7, 5, if (p.lock == null) R.string.protect else R.string.unprotect)
-            if (p.lock != null) menu.add(0, 9, 5, R.string.change_password)
-            menu.add(0, 8, 6, if (p.hidden) R.string.unhide else R.string.hide)
-            menu.add(0, 5, 7, R.string.delete)
+            // Organise · share · privacy · delete, set apart by thin lines.
+            menu.add(1, 1, 0, R.string.rename_and_author)
+            menu.add(1, 2, 1, R.string.move_to)
+            menu.add(1, 3, 2, R.string.edit_tags)
+            menu.add(1, 4, 3, if (p.favorite) R.string.unfavorite else R.string.favorite)
+            menu.add(2, 6, 4, R.string.share_as)
+            menu.add(3, 7, 5, if (p.lock == null) R.string.protect else R.string.unprotect)
+            if (p.lock != null) menu.add(3, 9, 6, R.string.change_password)
+            menu.add(3, 8, 7, if (p.hidden) R.string.unhide else R.string.hide)
+            menu.add(4, 5, 8, R.string.delete)
+            androidx.core.view.MenuCompat.setGroupDividerEnabled(menu, true)
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     6 -> shareNote(note)
@@ -969,33 +1140,43 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ notebooks
 
     private fun showFolderMenu(f: Folder, anchor: View) {
-        val locks = library.folderLocks(f.id)
-        val top = f.parentId == null
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, R.string.edit_notebook)
-            if (top) menu.add(0, 2, 1, R.string.new_section)
-            menu.add(0, 5, 2, if (f.favorite) R.string.unfavorite else R.string.favorite)
-            menu.add(0, 4, 3, R.string.share_notebook)
-            menu.add(0, 6, 4, if (f.lock == null) R.string.protect else R.string.unprotect)
-            if (f.lock != null) menu.add(0, 8, 4, R.string.change_password)
-            if (top) menu.add(0, 7, 5, if (f.hidden) R.string.unhide else R.string.hide)
-            menu.add(0, 3, 6, R.string.delete)
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    4 -> shareNotebook(f)
-                    1 -> unlockThen(locks) { showFolderDialog(f, f.parentId) }
-                    2 -> unlockThen(locks) { showFolderDialog(null, f.id) }
-                    5 -> editLibrary { lib -> lib.toggleFolderFavorite(f.id) }
-                    6 -> if (f.lock == null) unlockThen(locks) { protectFolder(f) }
-                    else unprotect(f.id, f.lock) { lib -> lib.updateFolder(f.id) { x -> x.copy(lock = null) } }
-                    8 -> f.lock?.let { old -> changePassword(f.id, old, f.name) { lib, new -> lib.updateFolder(f.id) { x -> x.copy(lock = new) } } }
-                    7 -> if (f.hidden) editLibrary { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = false) } }
-                    else toHiddenShelf { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = true) } }
-                    3 -> confirmDeleteFolder(f)
-                }
-                true
-            }
+            addFolderItems(menu, f, 1)
+            androidx.core.view.MenuCompat.setGroupDividerEnabled(menu, true)
+            setOnMenuItemClickListener { onFolderItem(f, it.itemId); true }
             show()
+        }
+    }
+
+    /**
+     * A notebook's (or section's) options, in its long-press menu and in its ⋮ menu when open,
+     * in four groups from [group]: organise · share · privacy · delete.
+     */
+    private fun addFolderItems(menu: Menu, f: Folder, group: Int, base: Int = 0) {
+        val top = f.parentId == null
+        menu.add(group, base + 1, 0, R.string.edit_notebook)
+        if (top) menu.add(group, base + 2, 1, R.string.new_section)
+        menu.add(group, base + 5, 2, if (f.favorite) R.string.unfavorite else R.string.favorite)
+        menu.add(group + 1, base + 4, 3, R.string.share_notebook)
+        menu.add(group + 2, base + 6, 4, if (f.lock == null) R.string.protect else R.string.unprotect)
+        if (f.lock != null) menu.add(group + 2, base + 8, 5, R.string.change_password)
+        if (top) menu.add(group + 2, base + 7, 6, if (f.hidden) R.string.unhide else R.string.hide)
+        menu.add(group + 3, base + 3, 7, R.string.delete)
+    }
+
+    private fun onFolderItem(f: Folder, id: Int) {
+        val locks = library.folderLocks(f.id)
+        when (id) {
+            4 -> shareNotebook(f)
+            1 -> unlockThen(locks) { showFolderDialog(f, f.parentId) }
+            2 -> unlockThen(locks) { showFolderDialog(null, f.id) }
+            5 -> editLibrary { lib -> lib.toggleFolderFavorite(f.id) }
+            6 -> if (f.lock == null) unlockThen(locks) { protectFolder(f) }
+            else unprotect(f.id, f.lock) { lib -> lib.updateFolder(f.id) { x -> x.copy(lock = null) } }
+            8 -> f.lock?.let { old -> changePassword(f.id, old, f.name) { lib, new -> lib.updateFolder(f.id) { x -> x.copy(lock = new) } } }
+            7 -> if (f.hidden) editLibrary { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = false) } }
+            else toHiddenShelf { lib -> lib.updateFolder(f.id) { x -> x.copy(hidden = true) } }
+            3 -> confirmDeleteFolder(f)
         }
     }
 
@@ -1107,6 +1288,22 @@ class MainActivity : AppCompatActivity() {
         }
     }.getOrNull() ?: uri.lastPathSegment.orEmpty()
 
+    /** The Backup tile: make a copy now, keep one automatically, or bring one back. */
+    private fun showBackupSheet() {
+        val target = AutoBackup.target(this)
+        val last = AutoBackup.lastBackupAt(this)
+        val autoSub = if (target == null) getString(R.string.auto_backup_row_off)
+        else getString(R.string.auto_backup_row_on, displayName(target), if (last > 0) relative(last) else getString(R.string.backup_pending))
+        OptionSheet(this, getString(R.string.backup_title))
+            .section(null)
+            .action(getString(R.string.backup_now), getString(R.string.backup_now_sub), R.drawable.ic_save) { createBackup.launch(backupFileName()) }
+            .action(getString(R.string.auto_backup_row), autoSub, R.drawable.ic_backup) { showAutoBackupDialog() }
+            .action(getString(R.string.restore_backup), getString(R.string.restore_sub), R.drawable.ic_restore) {
+                openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            }
+            .show()
+    }
+
     private fun showAutoBackupDialog() {
         val target = AutoBackup.target(this)
         val b = MaterialAlertDialogBuilder(this).setTitle(R.string.auto_backup)
@@ -1123,6 +1320,7 @@ class MainActivity : AppCompatActivity() {
                 .setNeutralButton(R.string.turn_off) { _, _ ->
                     AutoBackup.disable(this)
                     snack(getString(R.string.auto_backup_off))
+                    renderDashboard()
                 }
                 .setNegativeButton(R.string.change_file) { _, _ -> chooseAutoBackupFile.launch("InkNotes auto-backup.zip") }
         }
@@ -1191,32 +1389,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
-        val inFolder = mode == Mode.NOTEBOOKS && folderId != null
-        menu.findItem(R.id.action_new_folder)?.setTitle(if (inFolder) R.string.new_section else R.string.new_notebook)
-        menu.findItem(R.id.action_home)?.isVisible = mode != Mode.HOME || hiddenView
-        menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
-        menu.findItem(R.id.action_hidden_password)?.isVisible = hiddenView && library.hiddenShelfLock != null
-        menu.findItem(R.id.action_review)?.isVisible = hasCards
+        // Inside a notebook, ⋮ is about that notebook; elsewhere it holds the app's few settings.
+        val open = if (mode == Mode.NOTEBOOKS && query.isBlank()) library.folder(folderId) else null
+        for (g in 0 until 4) menu.removeGroup(FOLDER_GROUP + g)
+        menu.setGroupVisible(R.id.group_app, open == null)
+        menu.setGroupVisible(R.id.group_settings, open == null)
+        if (open != null) {
+            addFolderItems(menu, open, FOLDER_GROUP, FOLDER_ITEM_BASE)
+        } else {
+            menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
+            menu.findItem(R.id.action_hidden_password)?.isVisible = hiddenView && library.hiddenShelfLock != null
+            menu.findItem(R.id.action_review)?.isVisible = hasCards
+        }
+        androidx.core.view.MenuCompat.setGroupDividerEnabled(menu, true)
         return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.groupId in FOLDER_GROUP until FOLDER_GROUP + 4) {
+            library.folder(folderId)?.let { onFolderItem(it, item.itemId - FOLDER_ITEM_BASE) }
+            return true
+        }
         when (item.itemId) {
-            R.id.action_home -> goHome()
             R.id.action_hidden_shelf -> openHiddenShelf()
             R.id.action_hidden_password -> changeHiddenShelfPassword()
             R.id.action_theme -> ThemeSettings.showDialog(this)
             R.id.action_privacy -> PrivacyPolicy.show(this)
-            R.id.action_new_folder -> {
-                val parent = if (mode == Mode.NOTEBOOKS) folderId else null
-                showFolderDialog(null, parent)
-            }
-            R.id.action_import_pdf -> showImportDialog()
             R.id.action_review -> reviewDueCards()
-            R.id.action_today -> showToday()
-            R.id.action_backup -> createBackup.launch(backupFileName())
-            R.id.action_auto_backup -> showAutoBackupDialog()
-            R.id.action_restore -> openBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -1349,6 +1548,10 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_TAG = "tag"
         private const val STATE_FROM_HOME = "from_home"
         private const val STATE_OPEN_SECTIONS = "open_sections"
+        private const val STATE_RETURN = "folder_return"
+        /** The open notebook's own options in ⋮ (ids well above generated ones). */
+        private const val FOLDER_GROUP = 0x7D
+        private const val FOLDER_ITEM_BASE = 0x7D000000
         private const val RECENT_LIMIT = 50
         /** Ids for tag chips (well above generated view ids in this screen). */
         private const val TAG_CHIP_BASE = 0x7E000000
