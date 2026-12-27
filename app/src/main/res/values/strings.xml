@@ -637,4 +637,38 @@
     <!-- Low-latency pen -->
     <string name="low_latency_pen">Low-latency pen (test)</string>
     <string name="low_latency_pen_sub">Draw the line straight to the screen so it follows the pen more closely. Turn off if lines flicker.</string>
+
+    <!-- Links between notes -->
+    <string name="link">Link</string>
+    <string name="link_pick_title">Link to…</string>
+    <string name="link_search_hint">Search notebooks, sections and notes</string>
+    <string name="link_nothing">There is nothing to link to yet.</string>
+    <string name="link_kind_notebook">Notebook</string>
+    <string name="link_kind_section">Section of %1$s</string>
+    <string name="link_kind_note">Note</string>
+    <string name="link_private">Private link</string>
+    <string name="link_page_word">page</string>
+    <string name="link_ink_word">handwriting</string>
+    <string name="link_to">Link to a note or notebook…</string>
+    <string name="link_copy_words">Copy link to these words</string>
+    <string name="link_paste">Paste link</string>
+    <string name="link_paste_here">Paste link here</string>
+    <string name="link_edit">Change link…</string>
+    <string name="link_remove">Remove link</string>
+    <string name="link_open">Open</string>
+    <string name="link_open_beside">Open beside</string>
+    <string name="link_copy">Copy link</string>
+    <string name="link_copied">Link copied. Paste it in a text box (Link → Paste link) or with ⋮ → Paste link.</string>
+    <string name="link_copy_page">Copy link to this page</string>
+    <string name="link_copy_spot">Copy link to this spot</string>
+    <string name="link_copy_ink">Copy link to this handwriting</string>
+    <string name="link_ink">Link…</string>
+    <string name="link_linked_from">Linked from…</string>
+    <string name="link_linked_from_none">No other note links here (notes that are locked right now aren\'t counted).</string>
+    <string name="link_missing">What this link pointed to was deleted for good.</string>
+    <string name="link_trashed_title">In Recently deleted</string>
+    <string name="link_trashed_msg">“%1$s” is in Recently deleted. Restore it to open it?</string>
+    <string name="link_restore_open">Restore and open</string>
+    <string name="link_hidden_warning">These words can be read by anyone who can open this note, even though what they link to is on the hidden shelf.</string>
+    <string name="link_same_note">Already in this note</string>
 </resources>

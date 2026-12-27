@@ -49,6 +49,7 @@ import com.inknotes.app.canvas.Tool
 import com.inknotes.app.data.NoteRepository
 import com.inknotes.app.model.Srs
 import com.inknotes.app.text.AutoCorrector
+import com.inknotes.app.model.NoteLink
 import com.inknotes.app.model.DarkInk
 import com.inknotes.app.model.ImageItem
 import com.inknotes.app.canvas.ObjectClip
@@ -112,6 +113,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     /** Pages of the note's imported PDF (null for ordinary notes). */
     private var pdfCache: PdfPageCache? = null
     private var dirty = false
+    private lateinit var links: LinkController
     private var autosaveJob: Job? = null
     private var canUndo = false
     private var canRedo = false
@@ -214,6 +216,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             this, canvasView, findViewById(R.id.canvas_container), textFormatBar,
         ) { onTextStateChanged() }
         textController.editor.onPasteObject = { paste() }
+        links = LinkController(this, repo, canvasView, textController, findViewById(R.id.canvas_container), { doc }) {
+            onDocumentChanged()
+        }
         textController.editor.spellCheck = prefs.getBoolean(KEY_SPELLCHECK, true)
         textController.editor.onSpellCheckerMissing = { showSpellCheckerOff() }
         clipboard.addPrimaryClipChangedListener(clipListener)
@@ -312,6 +317,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         // Coming back after the app was away long enough to lock: hide the page and ask again.
         val d = doc ?: return
         if (relocking) return
+        links.refresh()
         lifecycleScope.launch {
             val lib = withContext(repo.dispatcher) { repo.library() }
             val needs = lib.noteLocks(d.id).any { !Vault.isUnlocked(it.first) } ||
@@ -368,6 +374,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 // The name asked for when the note was made.
                 intent.getStringExtra(EXTRA_TITLE)?.let { doc.title = it }
             }
+            // Links: labels follow renames; links to things deleted for good show grey.
+            if (withContext(repo.dispatcher) { links.prepare(d) }) dirty = true
             doc = d
             d.pdf?.let { p ->
                 pdfCache = withContext(repo.dispatcher) { repo.openPdf(d.id, p.fileName) { canvasView.invalidateBase() } }
@@ -377,8 +385,26 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             updateTitle()
             invalidateOptionsMenu()
             refreshCardCount()
+            // Opened from a link: go to the place it points at.
+            NoteLink.parse(intent.getStringExtra(EXTRA_LINK))?.let { l -> canvasView.post { links.goTo(l) } }
+            intent.getStringExtra(EXTRA_SHOW_LINK_TO)?.let { id -> canvasView.post { links.showLinkTo(id) } }
         }
     }
+
+    /** Show the place [link] points at in this note (a link followed back to this open note). */
+    fun revealLink(link: NoteLink) {
+        if (doc == null) return
+        textController.finish()
+        canvasView.post { links.goTo(link) }
+    }
+
+    /** Show where this note links to [targetId]. */
+    fun showLinkTo(targetId: String) {
+        if (doc == null) return
+        canvasView.post { links.showLinkTo(targetId) }
+    }
+
+    override fun onLinkTap(hit: NoteCanvasView.LinkHit, long: Boolean) = links.onTap(hit, long)
 
     private fun loadBitmap(fileName: String): Bitmap? {
         bitmapCache.get(fileName)?.let { return it }
@@ -679,6 +705,8 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         menu.findItem(R.id.action_paste)?.isEnabled = canPaste()
         menu.findItem(R.id.action_focus)?.setTitle(if (::focusPill.isInitialized && focusPill.isOn) R.string.focus_exit else R.string.focus_mode)
         menu.findItem(R.id.action_recordings)?.isVisible = doc?.recordings?.isNotEmpty() == true
+        menu.findItem(R.id.action_copy_link)?.setTitle(if (doc?.layout?.isPaged == true) R.string.link_copy_page else R.string.link_copy_spot)
+        menu.findItem(R.id.action_paste_link)?.isVisible = LinkClipboard.link != null
         menu.findItem(R.id.study_review)?.let {
             it.isVisible = noteCardCount > 0
             it.title = getString(R.string.study_review_cards, noteCardCount)
@@ -693,6 +721,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_redo -> { textController.finish(); canvasView.redo() }
             R.id.action_rename -> showRenameDialog()
             R.id.action_open_beside -> SideBySide.pickAndOpen(this, doc?.id)
+            R.id.action_linked_from -> links.showLinkedFrom()
+            R.id.action_copy_link -> links.copyPageLink()
+            R.id.action_paste_link -> links.pasteLinkBox()
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_record -> { textController.finish(); audio.toggleRecording(); invalidateOptionsMenu() }
             R.id.action_recordings -> { textController.finish(); audio.showRecordings() }
@@ -912,7 +943,9 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             menu.add(0, 3, 2, R.string.math_solve)
             menu.add(0, 4, 3, R.string.smart_shapes)
             menu.add(0, 5, 4, R.string.smart_tidy_writing)
+            links.addInkItems(menu, LINK_ITEMS)
             setOnMenuItemClickListener {
+                if (links.onInkItem(it.itemId, LINK_ITEMS)) return@setOnMenuItemClickListener true
                 when (it.itemId) {
                     4 -> if (!canvasView.tidyLassoDiagram()) {
                         Snackbar.make(canvasView, R.string.smart_no_shapes, Snackbar.LENGTH_LONG).show()
@@ -1760,6 +1793,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         canvasView.frontInk = null
+        if (::links.isInitialized) links.release()
         clipboard.removePrimaryClipChangedListener(clipListener)
         audio.release(isFinishing)
         canvasView.pdfPages = null
@@ -1791,6 +1825,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         val d = doc ?: return
         if (!dirty) return
         dirty = false
+        com.inknotes.app.model.Links.pruneInk(d)
         // updatedAt is the time of the last change (set in onDocumentChanged), not of the save.
         val copy = d.snapshotCopy()
         if (copy.isEmpty && copy.title.isBlank()) return
@@ -1897,6 +1932,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         )
 
         const val EXTRA_TITLE = "title"
+        /** A [NoteLink] uri: open at the place it points to. */
+        const val EXTRA_LINK = "link"
+        /** Opened from "Linked from": show where this note links to that note. */
+        const val EXTRA_SHOW_LINK_TO = "show_link_to"
+        /** First id of the link items in Lasso → Smart. */
+        private const val LINK_ITEMS = 40
 
         /** Open [noteId] (null: a new note). [title] names a note that doesn't exist yet. */
         fun intent(context: Context, noteId: String?, title: String? = null) =

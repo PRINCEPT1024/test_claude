@@ -791,6 +791,69 @@ FREE_FEATURES = [
          ],
          good="The low-latency mode depends on the phone’s graphics hardware and hasn’t been tested on every "
               "device yet, which is why it is off to start with."),
+    dict(num="A22", title="Links between notes", group="free",
+         where="While typing in a text box: the <b>Link</b> button (chain) on the text bar, or type <b>[[</b>. "
+               "For handwriting: Lasso → <b>Smart</b> → <b>Link…</b>. In a note: ⋮ → <b>Linked from…</b>, "
+               "<b>Copy link to this page</b> and <b>Paste link here</b>.",
+         what="Point from one note to a notebook, a section, another note, or an exact place in a note (some words, "
+              "some handwriting or a page), and jump there with a tap. Every note can also list the notes that "
+              "link to it.",
+         how_to=[
+             "<b>Link some words.</b> Open a text box, select the words (for example <i>see the cell diagram</i>) "
+             "and tap <b>Link</b> on the text bar → <b>Link to a note or notebook…</b>. Search, then tap what it "
+             "should open. The words turn blue and underlined.",
+             "<b>Insert a link by name.</b> With nothing selected, <b>Link → Link to a note or notebook…</b> "
+             "inserts the chosen name as the link. Faster still: type <b>[[</b> and the start of a name, for "
+             "example <i>[[lec</i>, and tap a suggestion.",
+             "<b>Link to an exact place.</b> Go to the place first. Select words in a text box and tap "
+             "<b>Link → Copy link to these words</b>; or lasso handwriting and tap <b>Smart → Copy link to this "
+             "handwriting</b>; or use ⋮ → <b>Copy link to this page</b> (<i>this spot</i> on the infinite canvas). "
+             "Then, in the other note, select words and tap <b>Link → Paste link</b>, or use ⋮ → <b>Paste link "
+             "here</b> for a new box that shows where it goes (for example <i>Lecture 3 › “cell wall”</i>).",
+             "<b>Make handwriting a link.</b> Lasso it, then <b>Smart → Link…</b> and pick the target. A small "
+             "blue chain badge appears at its top-right corner.",
+             "<b>Open a link.</b> With the move (hand) or select tool, tap it. With the pen, tap the chain badge "
+             "of linked handwriting (a tap on text with the pen still writes). If <b>Draw with stylus only</b> "
+             "is on, a finger tap opens links. A link to a place scrolls there and lights it up for a moment.",
+             "<b>Go back</b> with the back arrow: you return to the note the link was in. Following a link to a "
+             "note you came from goes back to it.",
+             "<b>Change or remove a link:</b> press and hold it for <b>Open</b>, <b>Open beside</b> (split "
+             "screen), <b>Change link…</b>, <b>Remove link</b> and <b>Copy link</b>. While typing, put the cursor "
+             "in the link and use the Link button.",
+             "<b>Linked from…</b> (in ⋮) lists the notes that link to this one. Tap one to open it at the link.",
+         ],
+         how_it_works=[
+             "A link remembers <i>what</i> it points to, not its name or position, so renaming, moving to another "
+             "notebook, sorting and restoring a backup never break it.",
+             "Names inserted by the app (with <b>[[</b>, or with nothing selected) follow renames: the next time "
+             "the note is opened they show the new name. Words you selected and linked yourself never change.",
+             "A link to words also remembers the words, so it still finds them after the text box moves or is "
+             "edited; if they are gone it opens at that text box. A link to handwriting finds the ink wherever "
+             "it was moved.",
+             "If the target is in <b>Recently deleted</b>, the link offers to restore it. If it was deleted for "
+             "good, the link turns grey and says so.",
+             "In a PDF of a notebook (Share notebook → PDF book) or of several notes, links between notes in the "
+             "same file are clickable and jump to the right page; links to anything else stay as blue text.",
+         ],
+         extra=[P("Locked and hidden documents", "h2")] + bullets([
+             "<b>A link never skips a lock.</b> Opening a protected notebook or note through a link asks for its "
+             "password (or fingerprint) exactly as from the shelf; ones already unlocked in this visit open "
+             "straight away.",
+             "<b>No private words are copied.</b> A link to a place inside a protected or hidden note stores only "
+             "which text box or page, never the words there.",
+             "<b>The hidden shelf stays secret.</b> Hidden notebooks and notes are offered as link targets only "
+             "while the hidden shelf is open, and a link to one always reads <b>Private link</b>, with a padlock; opening it "
+             "asks for the hidden shelf’s password before anything is shown. If you link words you typed "
+             "yourself to a hidden note, the app reminds you that those words can be read by anyone who can open "
+             "the note.",
+             "<b>Links inside a protected note are encrypted</b> with the rest of the note.",
+             "<b>Linked from</b> never reveals a locked note: links in protected notes count only while they are "
+             "unlocked, and links in hidden notes only while the hidden shelf is open.",
+             "Removing a password, or bringing something back from the hidden shelf, turns its <i>Private link</i> "
+             "labels back into its name; protected targets show a padlock before their name.",
+         ]),
+         good="Links work inside InkNotes. Copied links stay in the app (they aren’t put on the phone’s clipboard), "
+              "so they can’t be pasted into other apps."),
 ]
 
 
@@ -814,7 +877,7 @@ def build(path):
                   P("Notebooks, search, backup, PDF import, sharing, audio, transcription, handwriting to text, "
                     "maths, smart ink, focus mode, the review queue, dictation, privacy, flashcard review, "
                     "Recently deleted, fingerprint unlock, saving from other apps, search inside PDFs and pictures, "
-                    "two notes side by side and a faster pen. 21 features.", "small")], FREE_BG, FREE)
+                    "two notes side by side, a faster pen and links between notes. 22 features.", "small")], FREE_BG, FREE)
     story += [groups, Spacer(1, 30 * mm),
               P("Edition: December 2026. Applies to the InkNotes debug build from the "
                 "<i>claude/android-notes-media-canvas-x026m5</i> branch.", "small"),
@@ -855,6 +918,7 @@ def build(path):
         ("A19", "Search inside PDFs and pictures", "Automatic; Search", "Once (model)"),
         ("A20", "Two notes side by side", "Note ⋮ → Open another note beside…", "No"),
         ("A21", "Faster pen", "Automatic; Note ⋮ → Settings…", "No"),
+        ("A22", "Links between notes", "Text bar → Link; type [[; Lasso → Smart", "No"),
     ]
     rows += [list(r) for r in overview_free]
     t = table(rows, [12 * mm, 62 * mm, 66 * mm, cw - 140 * mm])
@@ -882,8 +946,8 @@ def build(path):
         "room). Under it, one short line says when the note was last edited and made. The tool row has pan, "
         "select, pen, highlighter, eraser, lasso and text, then <b>Insert</b> (a picture or a shape).",
         "<b>The note’s ⋮ menu</b> is in short groups: recording, focus and flashcards; rename, share and "
-        "<b>Save as PDF…</b> and <b>Open another note beside…</b>; <b>Page setup…</b> and <b>Settings…</b>; "
-        "paste and reset zoom; delete.",
+        "<b>Save as PDF…</b> and <b>Open another note beside…</b>; links (<b>Linked from…</b>, <b>Copy link to "
+        "this page</b>, <b>Paste link here</b>); <b>Page setup…</b> and <b>Settings…</b>; paste and reset zoom; delete.",
         "<b>Page setup…</b> opens a panel with the page size (infinite canvas, A4 or Letter, portrait or "
         "landscape), the background (plain, ruled, grid, dots, to-do, Cornell, planner, music), the page "
         "colour and the header &amp; footer. Changes show on the page straight away.",
@@ -955,6 +1019,12 @@ def build(path):
                      ["Words in a PDF aren’t found yet",
                       "Reading runs in the background when the battery isn’t low, and needs Google Play services. "
                       "Protected and hidden notes are never read."],
+                     ["A link is grey", "What it pointed to was deleted for good. Press and hold it → Change link… "
+                      "or Remove link."],
+                     ["Tapping a link writes a dot instead", "The pen writes. Switch to the hand or select tool, tap the "
+                      "chain badge, or turn on Draw with stylus only and tap with a finger."],
+                     ["A link shows Private link with a padlock", "It points to something on the hidden shelf. Open it (the "
+                      "hidden shelf’s password is asked) to see it."],
                      ["Lines flicker with the low-latency pen",
                       "Turn off ⋮ → Settings… → Low-latency pen (test) and tell the developer which phone it is."]],
                     [70 * mm, cw - 70 * mm], accent=FREE)]

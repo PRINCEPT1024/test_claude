@@ -22,16 +22,23 @@ import java.util.concurrent.ConcurrentHashMap
 object SideBySide {
     /** Notes open in an editor right now, by the editor that has them. */
     private val open = ConcurrentHashMap<String, Int>()
+    private val editors = ConcurrentHashMap<String, java.lang.ref.WeakReference<EditorActivity>>()
 
     /** An editor took [noteId]; false if another window already has it. */
     fun claim(noteId: String, owner: Any): Boolean {
         val mine = System.identityHashCode(owner)
-        return open.putIfAbsent(noteId, mine).let { it == null || it == mine }
+        val ok = open.putIfAbsent(noteId, mine).let { it == null || it == mine }
+        if (ok && owner is EditorActivity) editors[noteId] = java.lang.ref.WeakReference(owner)
+        return ok
     }
 
     fun release(noteId: String, owner: Any) {
         open.remove(noteId, System.identityHashCode(owner))
+        if (editors[noteId]?.get() === owner) editors.remove(noteId)
     }
+
+    /** The editor that has [noteId] open, if any (for following a link back to it). */
+    fun editorFor(noteId: String): EditorActivity? = editors[noteId]?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
     fun isOpen(noteId: String) = open.containsKey(noteId)
 

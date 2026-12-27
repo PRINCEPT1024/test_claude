@@ -27,6 +27,11 @@ object NoteSerializer {
             root.put("pdf", JSONObject().put("file", pdf.fileName).put("sizes", encodeFloats(sizes)))
         }
         if (doc.inkText.isNotEmpty()) root.put("inkText", doc.inkText).put("inkTextKey", doc.inkTextKey)
+        if (doc.inkLinks.isNotEmpty()) {
+            root.put("inkLinks", JSONArray().apply {
+                for (l in doc.inkLinks) put(JSONObject().put("id", l.id).put("strokes", JSONArray(l.strokes)).put("link", l.link))
+            })
+        }
         if (doc.recordings.isNotEmpty()) {
             val recs = JSONArray()
             for (r in doc.recordings) {
@@ -148,6 +153,15 @@ object NoteSerializer {
         }
         doc.inkText = root.optString("inkText", "")
         doc.inkTextKey = root.optString("inkTextKey", "")
+        root.optJSONArray("inkLinks")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val ids = o.optJSONArray("strokes") ?: continue
+                val link = o.optString("link", "")
+                if (NoteLink.parse(link) == null) continue
+                doc.inkLinks += InkLink(o.optString("id", newId()), (0 until ids.length()).map { ids.getString(it) }, link)
+            }
+        }
         root.optJSONArray("recordings")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue

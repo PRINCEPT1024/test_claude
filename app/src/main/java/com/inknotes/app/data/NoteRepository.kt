@@ -91,6 +91,54 @@ class NoteRepository private constructor(context: Context) {
         }.sortedByDescending { it.updatedAt }
     }
 
+    // ------------------------------------------------------------------ links
+
+    /**
+     * Notes that link to any of [targets]: unencrypted ones from their meta file, encrypted ones
+     * only when their key is unlocked right now (so a locked note never shows up). Call on
+     * [dispatcher].
+     */
+    fun linkedFrom(targets: Set<String>): List<String> {
+        if (targets.isEmpty()) return emptyList()
+        val dirs = root.listFiles { f -> f.isDirectory } ?: return emptyList()
+        val out = ArrayList<String>()
+        for (dir in dirs) {
+            val id = dir.name
+            if (!File(dir, "note.json").isFile) continue
+            val links: Set<String> = if (cipher.isEncrypted(id)) {
+                if (!cipher.canRead(id)) continue
+                load(id)?.let { com.inknotes.app.model.Links.targets(it) } ?: continue
+            } else {
+                metaLinks(dir)
+            }
+            if (links.any { it in targets }) out += id
+        }
+        return out
+    }
+
+    private fun metaLinks(dir: File): Set<String> = runCatching {
+        val arr = JSONObject(File(dir, "meta.json").readText()).optJSONArray("links") ?: return emptySet()
+        (0 until arr.length()).mapTo(HashSet()) { arr.getString(it) }
+    }.getOrDefault(emptySet())
+
+    /**
+     * Rewrite auto-labelled links in every note that has links (titles changed, something was
+     * hidden or protected), except notes [skip] says are open in an editor. Encrypted notes are
+     * updated only when unlocked; the others the next time they are opened. Call on [dispatcher].
+     */
+    fun relabelLinks(skip: (String) -> Boolean, labelFor: (com.inknotes.app.model.NoteLink) -> String?): Int {
+        val dirs = root.listFiles { f -> f.isDirectory } ?: return 0
+        var n = 0
+        for (dir in dirs) {
+            val id = dir.name
+            if (skip(id) || !File(dir, "note.json").isFile) continue
+            if (cipher.isEncrypted(id)) { if (!cipher.canRead(id)) continue } else if (metaLinks(dir).isEmpty()) continue
+            val doc = load(id) ?: continue
+            if (com.inknotes.app.model.Links.relabelAll(doc, labelFor) && save(doc, null)) n++
+        }
+        return n
+    }
+
     /** Just the title of [id], from its small meta file (call on [dispatcher]). */
     fun titleOf(id: String): String? = runCatching {
         JSONObject(File(noteDir(id), "meta.json").readText()).optString("title", "")
@@ -140,6 +188,9 @@ class NoteRepository private constructor(context: Context) {
             val o = JSONObject(NoteSerializer.metaJson(doc))
             val read = ocrIndex(doc.id).searchText(doc.images.map { it.fileName }, doc.pdf != null)
             if (read.isNotEmpty()) o.put("text", (o.optString("text") + "\n" + read).trim())
+            // What it links to, for "Linked from" (an encrypted note keeps its links to itself).
+            val links = com.inknotes.app.model.Links.targets(doc)
+            if (links.isNotEmpty()) o.put("links", org.json.JSONArray(links.toList()))
             o.toString()
         }
         writeAtomically(File(noteDir(doc.id), NoteCipher.META_FILE), json)

@@ -95,6 +95,9 @@ class MainActivity : AppCompatActivity() {
     private val openSections = HashSet<Shelf.Section>()
     /** The open notebook was taken from the bookshelf, so going back returns there. */
     private var fromHome = false
+    /** Opened by a link to this notebook or section: back from it returns to the note. */
+    private var linkFolder: String? = null
+    private var linkPending = false
     /** The bar's own background and colour, put back when leaving a notebook. */
     private var toolbarBackground: android.graphics.drawable.Drawable? = null
     private var toolbarColor = 0
@@ -221,6 +224,8 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, upCallback)
         onBackPressedDispatcher.addCallback(this, dialCallback)
         if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_TODAY, false)) showToday()
+        linkFolder = savedInstanceState?.getString(STATE_LINK_FOLDER) ?: intent.getStringExtra(EXTRA_OPEN_FOLDER)
+        linkPending = savedInstanceState == null && linkFolder != null
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -231,6 +236,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString(STATE_MODE, mode.name)
         outState.putString(STATE_FOLDER, folderId)
         outState.putString(STATE_TAG, tag)
+        outState.putString(STATE_LINK_FOLDER, linkFolder)
     }
 
     override fun onResume() {
@@ -268,6 +274,38 @@ class MainActivity : AppCompatActivity() {
             }
             if (tag != null && tag !in visibleTags()) { tag = null; if (mode == Mode.TAG) mode = Mode.ALL }
             render()
+            if (linkPending) {
+                linkPending = false
+                linkFolder?.let(::openLinkedFolder)
+            }
+            // Links elsewhere follow renames, passwords and the hidden shelf.
+            LinkLabels.refreshAll(this@MainActivity)
+        }
+    }
+
+    /**
+     * Open the notebook or section a link points to, asking the hidden shelf's and its
+     * passwords as usual. Cancelling returns to the note the link was in.
+     */
+    private fun openLinkedFolder(id: String) {
+        val f = library.folder(id)
+        if (f == null || library.isFolderTrashed(id)) { finish(); return }
+        val open = {
+            PasswordDialogs.checkAll(
+                this, getString(R.string.password_needed), library.folderLocks(id), { getString(R.string.password_for, nameOf(it)) },
+                onCancel = { finish() },
+            ) { showFolder(f, fromShelf = false) }
+        }
+        val shelf = library.hiddenShelfLock
+        if (library.isFolderHidden(id) && shelf != null && !Vault.hiddenShelf) {
+            PasswordDialogs.check(this, getString(R.string.hidden_shelf), getString(R.string.hidden_enter), shelf, onCancel = { finish() }) {
+                Vault.hiddenShelf = true
+                hiddenView = true
+                open()
+            }
+        } else {
+            if (library.isFolderHidden(id)) hiddenView = true
+            open()
         }
     }
 
@@ -738,6 +776,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Back: out of a section, out of a notebook (to the shelf if it came from there), then home. */
     private fun goUp() {
+        // Opened from a link: back from that notebook goes back to the note.
+        if (linkFolder != null && mode == Mode.NOTEBOOKS && folderId == linkFolder) { finish(); return }
         if (mode == Mode.NOTEBOOKS && folderId != null) {
             val parent = library.folder(folderId)?.parentId
             if (parent == null) {
@@ -889,7 +929,7 @@ class MainActivity : AppCompatActivity() {
                 outline += NoteShare.OutlineItem(n.title.ifBlank { untitled }, level, n.id)
             }
             for (sec in Sorting.folders(library.children(folder), order, dates)) {
-                outline += NoteShare.OutlineItem(sec.name, level, null)
+                outline += NoteShare.OutlineItem(sec.name, level, null, sec.id)
                 if (level < 6) walk(sec.id, level + 1)
             }
         }
@@ -902,7 +942,7 @@ class MainActivity : AppCompatActivity() {
         // Notes with passwords of their own need them too before they go into the book.
         val noteLocks = noteIds.flatMap { library.noteLocks(it) }.distinctBy { it.first }
         unlockThen(noteLocks) {
-            ShareDialog.show(this, f.name, notebook = true, book = NoteShare.BookInfo(f.name, f.author, f.color, outline)) {
+            ShareDialog.show(this, f.name, notebook = true, book = NoteShare.BookInfo(f.name, f.author, f.color, outline, f.id)) {
                 noteIds.mapNotNull { repo.load(it) }
             }
         }
@@ -1578,6 +1618,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** Open the "Today" panel (from the review reminder). */
         const val EXTRA_OPEN_TODAY = "open_today"
+        /** A notebook or section to open (a link to it was followed). */
+        const val EXTRA_OPEN_FOLDER = "open_folder"
+        private const val STATE_LINK_FOLDER = "link_folder"
         private const val STATE_MODE = "mode"
         private const val STATE_FOLDER = "folder"
         private const val STATE_TAG = "tag"

@@ -33,9 +33,10 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
      * How to print a PDF as a book: its cover ([title], [author], cover [color]) and the
      * order of its sections and notes ([outline]; a null note id is a section).
      */
-    class BookInfo(val title: String, val author: String, val color: Int, val outline: List<OutlineItem>)
+    class BookInfo(val title: String, val author: String, val color: Int, val outline: List<OutlineItem>, val folderId: String? = null)
 
-    class OutlineItem(val title: String, val level: Int, val noteId: String?)
+    /** A note ([noteId]) or a section ([folderId]) in a book's contents. */
+    class OutlineItem(val title: String, val level: Int, val noteId: String?, val folderId: String? = null)
 
     enum class Format(val mime: String, val ext: String) {
         PDF("application/pdf", "pdf"),
@@ -65,10 +66,10 @@ class NoteShare(private val context: Context, private val repo: NoteRepository) 
                         if (book != null && labels != null) {
                             val byId = sources.associateBy { it.doc.id }
                             val parts = book.outline.mapNotNull { item ->
-                                if (item.noteId == null) PdfExporter.Part.Section(item.title, item.level)
+                                if (item.noteId == null) PdfExporter.Part.Section(item.title, item.level, item.folderId)
                                 else byId[item.noteId]?.let { PdfExporter.Part.Note(item.title.ifBlank { untitled }, item.level, it.doc) }
                             }
-                            PdfExporter.exportBook(PdfExporter.Book(book.title.ifBlank { untitled }, book.author, book.color, parts, labels), byId, out)
+                            PdfExporter.exportBook(PdfExporter.Book(book.title.ifBlank { untitled }, book.author, book.color, parts, labels, book.folderId), byId, out)
                         } else {
                             PdfExporter.exportAll(sources, out)
                         }

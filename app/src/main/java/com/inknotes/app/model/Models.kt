@@ -236,11 +236,12 @@ data class ShapeItem(
 
 /** Character formatting kinds for rich text. */
 /** Character formatting kinds. HIGHLIGHT is a background colour behind the text. */
-enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR, HIGHLIGHT }
+enum class SpanKind { BOLD, ITALIC, UNDERLINE, SIZE, FONT, COLOR, HIGHLIGHT, LINK }
 
 /**
  * One formatting run over text[start, end). [value] holds the size (page units), the font
- * family name or the ARGB colour, depending on [kind]; it is empty for bold/italic/underline.
+ * family name, the ARGB colour or a [NoteLink] uri, depending on [kind]; it is empty for
+ * bold/italic/underline.
  */
 data class TextSpan(val start: Int, val end: Int, val kind: SpanKind, val value: String = "")
 
@@ -306,6 +307,9 @@ class NoteDocument(
     /** Audio recorded while writing, oldest first. */
     val recordings: MutableList<Recording> = mutableListOf()
 
+    /** Handwriting made into links. */
+    val inkLinks: MutableList<InkLink> = mutableListOf()
+
     fun recording(id: String?): Recording? = if (id == null) null else recordings.firstOrNull { it.id == id }
 
     fun image(id: String?): ImageItem? = if (id == null) null else images.firstOrNull { it.id == id }
@@ -360,6 +364,7 @@ class NoteDocument(
         it.recordings += recordings
         it.inkText = inkText
         it.inkTextKey = inkTextKey
+        it.inkLinks += inkLinks
     }
 
     val isEmpty: Boolean

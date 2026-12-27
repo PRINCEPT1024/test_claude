@@ -99,7 +99,24 @@ class NoteCanvasView @JvmOverloads constructor(
          * is the text box under it and the character tapped, [shape] the shape under it.
          */
         fun onAudioTap(pageX: Float, pageY: Float, radius: Float, text: Pair<TextItem, Int>?, shape: ShapeItem?) {}
+
+        /** A link was tapped ([long]: pressed and held) at screen point ([hit].screenX, screenY). */
+        fun onLinkTap(hit: LinkHit, long: Boolean) {}
     }
+
+    /**
+     * A link under the finger: words [start, end) of text box [textId], or the handwriting of
+     * ink link [inkLinkId]. [uri] is the [com.inknotes.app.model.NoteLink] it opens.
+     */
+    data class LinkHit(
+        val uri: String,
+        val textId: String?,
+        val start: Int,
+        val end: Int,
+        val inkLinkId: String?,
+        val screenX: Float,
+        val screenY: Float,
+    )
 
     var listener: Listener? = null
 
@@ -448,12 +465,12 @@ class NoteCanvasView @JvmOverloads constructor(
             val natural = renderer.naturalTextWidth(t.copy(spans = spans))
             width = min(natural + 1f, max(NoteRenderer.MAX_TEXT_WIDTH, t.width)).coerceAtLeast(1f)
         }
-        commitTextBox(t.id, t.x, t.y, width, t.text, spans, t.size, t.color, t.align)
+        commitTextBox(t.id, t.x, t.y, width, t.text, spans, t.size, t.color, t.align, t.audio)
     }
 
     /** Change how a (selected, not edited) text box's lines are aligned. */
     fun realignText(t: TextItem, align: TextAlign) {
-        commitTextBox(t.id, t.x, t.y, t.width, t.text, t.spans, t.size, t.color, align)
+        commitTextBox(t.id, t.x, t.y, t.width, t.text, t.spans, t.size, t.color, align, t.audio)
     }
 
     private class Snapshot(
@@ -462,6 +479,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val texts: List<TextItem>,
         val shapes: List<ShapeItem>,
         val layout: PageLayout,
+        val inkLinks: List<com.inknotes.app.model.InkLink> = emptyList(),
     )
 
     private val undoStack = ArrayDeque<Snapshot>()
@@ -471,7 +489,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val d = document!!
         return Snapshot(
             d.strokes.toList(), d.images.map { it.copy() }, d.texts.map { it.copy() },
-            d.shapes.map { it.copy() }, d.layout,
+            d.shapes.map { it.copy() }, d.layout, d.inkLinks.toList(),
         )
     }
 
@@ -492,6 +510,7 @@ class NoteCanvasView @JvmOverloads constructor(
         d.images.clear(); s.images.mapTo(d.images) { it.copy() }
         d.texts.clear(); s.texts.mapTo(d.texts) { it.copy() }
         d.shapes.clear(); s.shapes.mapTo(d.shapes) { it.copy() }
+        d.inkLinks.clear(); d.inkLinks.addAll(s.inkLinks)
         historyVersion++
         val layoutChanged = d.layout != s.layout
         d.layout = s.layout
@@ -1143,6 +1162,7 @@ class NoteCanvasView @JvmOverloads constructor(
         editBox?.let { b ->
             drawBoxOutline(canvas, b.left, b.top, b.width(), b.height(), editBoxRotation, textPadPx, selectionPaint)
         }
+        drawLinkOverlay(canvas, d)
 
         if (gesture == Gesture.ERASE && eraserVisible) {
             canvas.drawCircle(lastX, lastY, eraserRadius * scale, eraserPaint)
@@ -1247,7 +1267,7 @@ class NoteCanvasView @JvmOverloads constructor(
 
     private enum class Gesture {
         NONE, DRAW, ERASE, PAN, PINCH, MOVE_ITEM, RESIZE_ITEM, ROTATE_ITEM, PINCH_ITEM, BUTTON, TEXT_TAP, SELECT_TAP,
-        CROP, LASSO_DRAW, LASSO_MOVE, LASSO_SCALE, LASSO_ROTATE, AUDIO_TAP,
+        CROP, LASSO_DRAW, LASSO_MOVE, LASSO_SCALE, LASSO_ROTATE, AUDIO_TAP, LINK_BADGE,
     }
 
     private enum class Button { DELETE, PIN, UNPIN_BADGE, CROP_BADGE, EDIT_TEXT, ROTATE_90 }
@@ -1297,12 +1317,12 @@ class NoteCanvasView @JvmOverloads constructor(
         // The pen's next few points are predicted from how it moves, to draw a little ahead of it.
         if (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) runCatching { predictor().record(event) }
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> onDown(event, d, 0)
-            MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(event, d)
+            MotionEvent.ACTION_DOWN -> { cancelLinkPress(); onDown(event, d, 0); armLink(event, d) }
+            MotionEvent.ACTION_POINTER_DOWN -> { cancelLinkPress(); onPointerDown(event, d) }
             MotionEvent.ACTION_MOVE -> onMove(event, d)
             MotionEvent.ACTION_POINTER_UP -> onPointerUp(event, d)
             MotionEvent.ACTION_UP -> finishGesture(event.x, event.y, d)
-            MotionEvent.ACTION_CANCEL -> cancelGesture()
+            MotionEvent.ACTION_CANCEL -> { cancelLinkPress(); cancelGesture() }
         }
         return true
     }
@@ -1367,6 +1387,13 @@ class NoteCanvasView @JvmOverloads constructor(
         // 1. Handles and buttons of the current selection; the lassoed ink.
         if (hitSelectionHandles(x, y)) return
         if (!stylusErases && hitLasso(x, y)) return
+
+        // Chain badges on linked handwriting open the link in any tool (with the pen too).
+        if (!stylusErases) inkBadgeAt(x, y, d)?.let { hit ->
+            linkDown = hit
+            gesture = Gesture.LINK_BADGE
+            return
+        }
 
         // 2. Badges on pinned objects: pin -> unpin; crop -> crop mode.
         for (o in pinnedObjects(d).asReversed()) {
@@ -1566,7 +1593,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 beginPinch(ev, Gesture.PINCH)
             }
             Gesture.MOVE_ITEM -> beginPinch(ev, if (activeObj != null) Gesture.PINCH_ITEM else Gesture.PINCH)
-            Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.AUDIO_TAP, Gesture.NONE, Gesture.BUTTON -> beginPinch(ev, Gesture.PINCH)
+            Gesture.PAN, Gesture.TEXT_TAP, Gesture.SELECT_TAP, Gesture.AUDIO_TAP, Gesture.NONE, Gesture.BUTTON, Gesture.LINK_BADGE -> beginPinch(ev, Gesture.PINCH)
             Gesture.PINCH, Gesture.PINCH_ITEM -> resetPinchTracking(ev, -1)
             Gesture.RESIZE_ITEM, Gesture.ROTATE_ITEM -> Unit
             Gesture.LASSO_DRAW -> {
@@ -1654,6 +1681,10 @@ class NoteCanvasView @JvmOverloads constructor(
         val idx = ev.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
         val x = ev.getX(idx)
         val y = ev.getY(idx)
+        if (linkDown != null && hypot(x - downX, y - downY) > touchSlop) {
+            cancelLinkPress()
+            if (gesture == Gesture.LINK_BADGE) gesture = Gesture.PAN
+        }
         when (gesture) {
             Gesture.CROP -> {
                 val c = crop ?: return
@@ -1765,7 +1796,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 moveLasso(x, y)
                 invalidate()
             }
-            Gesture.BUTTON, Gesture.NONE -> Unit
+            Gesture.BUTTON, Gesture.NONE, Gesture.LINK_BADGE -> Unit
         }
         lastX = x
         lastY = y
@@ -1820,6 +1851,21 @@ class NoteCanvasView @JvmOverloads constructor(
     }
 
     private fun finishGesture(x: Float, y: Float, d: NoteDocument) {
+        val link = linkDown
+        if (link != null) {
+            cancelLinkPress()
+            if (linkLongFired) {
+                // The link's menu is open: the touch did nothing else.
+                linkLongFired = false
+                endGesture()
+                return
+            }
+            if (hypot(x - downX, y - downY) <= touchSlop) {
+                listener?.onLinkTap(link.copy(screenX = x, screenY = y), long = false)
+                endGesture()
+                return
+            }
+        }
         when (gesture) {
             Gesture.CROP -> crop?.up(cropMapper)
             Gesture.LASSO_DRAW -> finishLassoDraw(d)
@@ -1890,7 +1936,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val ls = renderer.checkboxAt(t, p[0], p[1], CHECKBOX_SLOP_PX / scale)
         if (ls < 0) return false
         val e = TextLists.toggleCheck(t.text, ls) ?: return false
-        commitTextBox(t.id, t.x, t.y, t.width, TextLists.applyTo(t.text, listOf(e)), t.spans, t.size, t.color, t.align)
+        commitTextBox(t.id, t.x, t.y, t.width, TextLists.applyTo(t.text, listOf(e)), t.spans, t.size, t.color, t.align, t.audio)
         return true
     }
 
@@ -1901,7 +1947,7 @@ class NoteCanvasView @JvmOverloads constructor(
             val natural = renderer.naturalTextWidth(t.copy(text = text, spans = spans))
             width = min(natural + 1f, max(NoteRenderer.MAX_TEXT_WIDTH, t.width)).coerceAtLeast(1f)
         }
-        commitTextBox(t.id, t.x, t.y, width, text, spans, t.size, t.color, t.align)
+        commitTextBox(t.id, t.x, t.y, width, text, spans, t.size, t.color, t.align, t.audio.filter { it.offset < text.length })
     }
 
     private fun cancelGesture() {
@@ -2534,6 +2580,229 @@ class NoteCanvasView @JvmOverloads constructor(
         }
     }
 
+    // ------------------------------------------------------------------ links
+
+    /** The link pressed at the start of this touch (opened on lift, or its menu on a long press). */
+    private var linkDown: LinkHit? = null
+    private var linkLongFired = false
+    private val linkLongPress = Runnable {
+        val hit = linkDown ?: return@Runnable
+        linkLongFired = true
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        listener?.onLinkTap(hit, long = true)
+    }
+
+    private val linkBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.inknotes.app.text.RichText.LINK_COLOR }
+    private val linkBadgeMissingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.inknotes.app.text.RichText.MISSING_LINK_COLOR }
+    private val iconLink = icon(R.drawable.ic_link)
+    private val linkBadgeRadius = 11f * density
+    private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xFF, 0xD5, 0x4F) }
+    private var flashRect: RectF? = null
+    private var flashStart = 0L
+
+    private fun cancelLinkPress() {
+        removeCallbacks(linkLongPress)
+        if (!linkLongFired) linkDown = null
+    }
+
+    /**
+     * Links open with a tap when the touch can't write: the move or select tool, or a finger
+     * while "draw with stylus only" is on. (With the pen, the chain badge on linked handwriting
+     * still works, see [inkBadgeAt].)
+     */
+    private fun armLink(ev: MotionEvent, d: NoteDocument) {
+        linkLongFired = false
+        if (gesture == Gesture.LINK_BADGE) {
+            postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+            return
+        }
+        linkDown = null
+        if (audioTapMode || textEditing || crop != null) return
+        val finger = !activeIsStylus && stylusOnly
+        val ok = when (gesture) {
+            Gesture.PAN -> tool == Tool.PAN || tool == Tool.SELECT || finger
+            Gesture.SELECT_TAP -> true
+            Gesture.MOVE_ITEM -> activeObj is TextItem && (tool == Tool.SELECT || finger)
+            else -> false
+        }
+        if (!ok) return
+        val x = ev.getX(0)
+        val y = ev.getY(0)
+        linkDown = linkAt(toPageX(x), toPageY(y), d)?.copy(screenX = x, screenY = y) ?: return
+        postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
+    }
+
+    /** The link (text or handwriting) at a page point. */
+    private fun linkAt(px: Float, py: Float, d: NoteDocument): LinkHit? {
+        textAt(px, py, d)?.let { (t, off) ->
+            val sp = com.inknotes.app.model.Links.at(t, off)
+            if (sp != null) {
+                // Past the end of a line isn't on the link.
+                val layout = renderer.textLayout(t)
+                val lx = local(t, px, py)[0]
+                val line = layout.getLineForOffset(off)
+                if (lx <= layout.getLineRight(line) + 6f / scale) return LinkHit(sp.value, t.id, sp.start, sp.end, null, 0f, 0f)
+            }
+        }
+        val pad = 6f / scale
+        for (l in d.inkLinks.asReversed()) {
+            val b = inkLinkBounds(d, l) ?: continue
+            if (px >= b.left - pad && px <= b.right + pad && py >= b.top - pad && py <= b.bottom + pad) {
+                return LinkHit(l.link, null, 0, 0, l.id, 0f, 0f)
+            }
+        }
+        return null
+    }
+
+    /** Page-space area of a link's handwriting (null when none of it is left). */
+    private fun inkLinkBounds(d: NoteDocument, l: com.inknotes.app.model.InkLink): RectF? = strokeBounds(d, l.strokes)
+
+    private fun strokeBounds(d: NoteDocument, ids: Collection<String>): RectF? {
+        var r: RectF? = null
+        for (s in d.strokes) {
+            if (s.id !in ids) continue
+            val ls = pageCopy(d, s) ?: continue
+            val b = ls.page.bounds
+            val half = ls.page.width / 2f
+            val sr = RectF(b[0] - half, b[1] - half, b[2] + half, b[3] + half)
+            if (r == null) r = sr else r.union(sr)
+        }
+        return r
+    }
+
+    /** Screen centre of a link's chain badge: just outside the top-right corner of its ink. */
+    private fun inkBadgeScreen(b: RectF): FloatArray =
+        floatArrayOf(toScreenX(b.right) + linkBadgeRadius * 0.6f, toScreenY(b.top) - linkBadgeRadius * 0.6f)
+
+    private fun inkBadgeAt(x: Float, y: Float, d: NoteDocument): LinkHit? {
+        if (d.inkLinks.isEmpty() || textEditing || crop != null) return null
+        for (l in d.inkLinks.asReversed()) {
+            val b = inkLinkBounds(d, l) ?: continue
+            val c = inkBadgeScreen(b)
+            if (hypot(x - c[0], y - c[1]) <= linkBadgeRadius + 8f * density) return LinkHit(l.link, null, 0, 0, l.id, x, y)
+        }
+        return null
+    }
+
+    private fun drawLinkOverlay(canvas: Canvas, d: NoteDocument) {
+        if (renderer.hiddenStrokeIds.isEmpty()) {
+            val missing = com.inknotes.app.text.RichText.missingTargets
+            for (l in d.inkLinks) {
+                val b = inkLinkBounds(d, l) ?: continue
+                val c = inkBadgeScreen(b)
+                val gone = com.inknotes.app.model.NoteLink.parse(l.link)?.targetId in missing
+                canvas.drawCircle(c[0], c[1], linkBadgeRadius, if (gone) linkBadgeMissingPaint else linkBadgePaint)
+                drawIcon(canvas, iconLink, c[0], c[1], linkBadgeRadius * 0.62f)
+            }
+        }
+        val f = flashRect ?: return
+        val t = (SystemClock.uptimeMillis() - flashStart) / FLASH_MS.toFloat()
+        if (t >= 1f) { flashRect = null; return }
+        // Fade in quickly, then out.
+        val a = if (t < 0.15f) t / 0.15f else 1f - (t - 0.15f) / 0.85f
+        flashPaint.alpha = (a * 110).toInt().coerceIn(0, 255)
+        val pad = 4f
+        val r = 6f * density
+        canvas.drawRoundRect(
+            toScreenX(f.left - pad), toScreenY(f.top - pad), toScreenX(f.right + pad), toScreenY(f.bottom + pad),
+            r, r, flashPaint,
+        )
+        postInvalidateOnAnimation()
+    }
+
+    /** Scroll to a link's place and flash it briefly. */
+    fun reveal(spot: com.inknotes.app.model.LinkSpot) {
+        val d = document ?: return
+        val rect: RectF = when (spot) {
+            is com.inknotes.app.model.LinkSpot.Text -> {
+                val t = d.text(spot.textId) ?: return
+                val layout = renderer.textLayout(t)
+                val n = t.text.length
+                val s = spot.start.coerceIn(0, n)
+                val e = spot.end.coerceIn(s, n)
+                val l0 = layout.getLineForOffset(s)
+                val l1 = layout.getLineForOffset(if (e > s) e - 1 else e)
+                val (left, right) = if (l0 == l1 && e > s) {
+                    layout.getPrimaryHorizontal(s) to layout.getPrimaryHorizontal(e).let { if (it <= layout.getPrimaryHorizontal(s)) layout.getLineRight(l1) else it }
+                } else layout.getLineLeft(l0).coerceAtMost(0f) to layout.width.toFloat()
+                RectF(t.x + left, t.y + layout.getLineTop(l0), t.x + right, t.y + layout.getLineBottom(l1))
+            }
+            is com.inknotes.app.model.LinkSpot.Ink -> strokeBounds(d, spot.strokes) ?: return
+            is com.inknotes.app.model.LinkSpot.Area -> RectF(spot.left, spot.top, spot.right, spot.bottom)
+            is com.inknotes.app.model.LinkSpot.Page -> {
+                if (!d.layout.isPaged) return
+                val top = d.layout.pageTop(spot.index)
+                RectF(0f, top, d.layout.width, top + d.layout.height)
+            }
+        }
+        if (width == 0 || height == 0) {
+            post { reveal(spot) }
+            return
+        }
+        val m = 24f * density
+        tx = if (rect.width() * scale <= width - 2 * m) width / 2f - rect.centerX() * scale else m - rect.left * scale
+        ty = if (spot is com.inknotes.app.model.LinkSpot.Page) m - rect.top * scale
+        else if (rect.height() * scale <= height * 0.6f) height * 0.3f - rect.top * scale else m - rect.top * scale
+        clampTransform()
+        invalidateBase()
+        if (spot !is com.inknotes.app.model.LinkSpot.Page) {
+            flashRect = rect
+            flashStart = SystemClock.uptimeMillis()
+        }
+        invalidate()
+    }
+
+    /** The lassoed strokes, in note order. */
+    fun lassoStrokeIds(): List<String> = lassoIds.toList()
+
+    /** The link the lassoed handwriting already has, if any. */
+    fun lassoInkLink(): com.inknotes.app.model.InkLink? {
+        val d = document ?: return null
+        return lassoIds.firstNotNullOfOrNull { com.inknotes.app.model.Links.inkLinkOf(d, it) }
+    }
+
+    /** Make the lassoed handwriting a link to [uri] (null: no longer a link). Undoable. */
+    fun linkLassoInk(uri: String?): Boolean {
+        val d = document ?: return false
+        val ids = lassoIds.toList()
+        if (ids.isEmpty()) return false
+        pushUndo()
+        val it = d.inkLinks.listIterator()
+        while (it.hasNext()) {
+            val l = it.next()
+            val keep = l.strokes.filter { s -> s !in lassoIds }
+            if (keep.isEmpty()) it.remove() else if (keep.size != l.strokes.size) it.set(l.copy(strokes = keep))
+        }
+        if (uri != null) d.inkLinks += com.inknotes.app.model.InkLink(com.inknotes.app.model.newId(), ids, uri)
+        changed(rebuildBase = false)
+        return true
+    }
+
+    /** Point ink link [id] somewhere else ([uri]) or remove it (null). Undoable. */
+    fun setInkLink(id: String, uri: String?) {
+        val d = document ?: return
+        val i = d.inkLinks.indexOfFirst { it.id == id }
+        if (i < 0) return
+        pushUndo()
+        if (uri == null) d.inkLinks.removeAt(i) else d.inkLinks[i] = d.inkLinks[i].copy(link = uri)
+        changed(rebuildBase = false)
+    }
+
+    /** Link words [start, end) of text box [textId] to [uri] (null: remove the link). Undoable. */
+    fun setTextLink(textId: String, start: Int, end: Int, uri: String?) {
+        val t = document?.text(textId) ?: return
+        restyleText(t, com.inknotes.app.model.Links.setLink(t.spans, start, end, uri))
+    }
+
+    /** Page-space bounds of the lassoed ink. */
+    fun lassoLinkBounds(): FloatArray = floatArrayOf(lassoBounds.left, lassoBounds.top, lassoBounds.right, lassoBounds.bottom)
+
+    /** The sheet in the upper part of the screen (0 on the infinite canvas). */
+    fun currentPageIndex(): Int = document?.layout?.pageIndexAt(toPageY(height * 0.3f)) ?: 0
+
+    /** The part of the page on screen, [left, top, right, bottom]. */
+    fun visiblePageArea(): FloatArray = floatArrayOf(toPageX(0f), toPageY(0f), toPageX(width.toFloat()), toPageY(height.toFloat()))
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         baseBitmap?.recycle()
@@ -2543,6 +2812,8 @@ class NoteCanvasView @JvmOverloads constructor(
 
     companion object {
         private const val MAX_UNDO = 100
+        /** How long the place a link opened at stays lit. */
+        private const val FLASH_MS = 1600L
         /** How far a duplicate sits from its original (page units). */
         private const val DUPLICATE_OFFSET = 24f
         /** Extra reach around a checklist box for taps (screen pixels). */

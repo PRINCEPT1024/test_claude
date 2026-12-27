@@ -71,6 +71,25 @@
             app:showAsAction="never" />
     </group>
 
+    <!-- Links: what links here; a link to this page to paste elsewhere -->
+    <group android:id="@+id/group_links">
+        <item
+            android:id="@+id/action_linked_from"
+            android:title="@string/link_linked_from"
+            app:showAsAction="never" />
+
+        <item
+            android:id="@+id/action_copy_link"
+            android:title="@string/link_copy_page"
+            app:showAsAction="never" />
+
+        <item
+            android:id="@+id/action_paste_link"
+            android:title="@string/link_paste_here"
+            android:visible="false"
+            app:showAsAction="never" />
+    </group>
+
     <group android:id="@+id/group_setup">
         <item
             android:id="@+id/action_page_setup"

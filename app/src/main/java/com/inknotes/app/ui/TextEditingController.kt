@@ -90,6 +90,16 @@ class TextEditingController(
     private val highlightButton: MaterialButton = formatBar.findViewById(R.id.text_highlight)
     private val bulletsButton: MaterialButton = formatBar.findViewById(R.id.text_bullets)
     private val checklistButton: MaterialButton = formatBar.findViewById(R.id.text_checklist)
+    private val linkButton: MaterialButton = formatBar.findViewById(R.id.text_link)
+
+    /** The Link button on the bar was tapped (while typing). */
+    var onLinkButton: (() -> Unit)? = null
+
+    /**
+     * Typing "[[" and some words asks for a link: called with the words after "[[" and where
+     * the "[[" starts, or with null when the cursor left it.
+     */
+    var onLinkQuery: ((query: String?, start: Int) -> Unit)? = null
     private val plainIconTint = highlightButton.iconTint
 
     /** A list the next new box starts with (chosen before tapping the page). */
@@ -110,7 +120,9 @@ class TextEditingController(
                 if (!trackingMarks || s == null) return
                 audioMarks = AudioSync.afterTextEdit(audioMarks, s, start, before, count, canvas.audioClock?.invoke())
             }
-            override fun afterTextChanged(s: android.text.Editable?) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (trackingMarks) checkLinkQuery()
+            }
         })
         editor.visibility = View.GONE
         container.addView(
@@ -147,6 +159,7 @@ class TextEditingController(
         highlightButton.setOnClickListener { showHighlightMenu() }
         bulletsButton.setOnClickListener { setList(checklist = false) }
         checklistButton.setOnClickListener { setList(checklist = true) }
+        linkButton.setOnClickListener { onLinkButton?.invoke() }
         // Click (not checked-change) listeners, so refreshing the bar doesn't re-apply.
         for ((align, id) in alignButtons) formatBar.findViewById<MaterialButton>(id).setOnClickListener { setAlign(align) }
         refreshFormatBar()
@@ -414,9 +427,72 @@ class TextEditingController(
         onStateChanged()
     }
 
-    /** Commit the edit to the note and close the editor. */
-    fun finish() {
-        if (!isEditing) return
+    // ------------------------------------------------------------------ links
+
+    /** "[[" then up to 40 characters (no line break, no "]]") just before the cursor. */
+    private fun checkLinkQuery() {
+        val cb = onLinkQuery ?: return
+        val t = editor.text ?: return cb(null, -1)
+        val cur = editor.selectionEnd
+        if (cur < 2 || editor.selectionStart != cur) return cb(null, -1)
+        val from = (cur - 42).coerceAtLeast(0)
+        val before = t.subSequence(from, cur).toString()
+        val i = before.lastIndexOf("[[")
+        if (i < 0) return cb(null, -1)
+        val q = before.substring(i + 2)
+        if ('\n' in q || "]]" in q || "[[" in q) return cb(null, -1)
+        cb(q, from + i)
+    }
+
+    /** The selected characters while typing (start < end), or null. */
+    fun selectedRange(): Pair<Int, Int>? {
+        if (!isEditing) return null
+        val a = minOf(editor.selectionStart, editor.selectionEnd)
+        val b = maxOf(editor.selectionStart, editor.selectionEnd)
+        return if (a in 0 until b) a to b else null
+    }
+
+    /** The cursor (or selection start) while typing. */
+    fun cursor(): Int = if (isEditing) minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0) else -1
+
+    /** The link at the cursor or selection, while typing: (start, end, uri). */
+    fun linkAtCursor(): Triple<Int, Int, String>? {
+        if (!isEditing) return null
+        val t = editor.text ?: return null
+        val a = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+        val b = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+        for (sp in t.getSpans(maxOf(0, a - 1), minOf(t.length, b + 1), com.inknotes.app.text.InkLinkSpan::class.java)) {
+            val s = t.getSpanStart(sp)
+            val e = t.getSpanEnd(sp)
+            if (s <= a && e >= b && (a < e || s < a)) return Triple(s, e, sp.uri)
+        }
+        return null
+    }
+
+    /** Link the selected words to [uri] (null: remove links there). */
+    fun linkRange(start: Int, end: Int, uri: String?) {
+        val t = editor.text ?: return
+        if (start >= end) return
+        RichText.apply(t, start, end, com.inknotes.app.model.SpanKind.LINK, uri)
+        editor.invalidate()
+    }
+
+    /** Replace [start, end) (or insert at the cursor) with [label], linked to [uri]; the cursor goes after it. */
+    fun insertLink(start: Int, end: Int, label: String, uri: String) {
+        val t = editor.text ?: return
+        val a = start.coerceIn(0, t.length)
+        val b = end.coerceIn(a, t.length)
+        t.replace(a, b, label)
+        RichText.apply(t, a, a + label.length, com.inknotes.app.model.SpanKind.LINK, uri)
+        // A space after, so what is typed next isn't run into the link.
+        val after = a + label.length
+        if (after >= t.length || t[after] != ' ') t.insert(after, " ")
+        editor.setSelection((after + 1).coerceAtMost(t.length))
+    }
+
+    /** Commit the edit to the note and close the editor. Returns the box's id (null if it ended up empty). */
+    fun finish(): String? {
+        if (!isEditing) return null
         isEditing = false
         trackingMarks = false
         val content = editor.text ?: SpannableString("")
@@ -436,9 +512,12 @@ class TextEditingController(
         canvas.textEditing = false
         val marks = audioMarks.filter { it.offset < text.length }
         canvas.commitTextBox(existingId, boxX, boxY, width, text, spans, baseSize, baseColor, boxAlign, marks)
+        val id = existingId?.takeIf { canvas.document?.text(it) != null } ?: canvas.selectedTextBox()?.id
         existingId = null
+        onLinkQuery?.invoke(null, -1)
         refreshFormatBar()
         onStateChanged()
+        return id
     }
 
     // ------------------------------------------------------------------ layout on the canvas
@@ -498,6 +577,7 @@ class TextEditingController(
         sizeButton.text = context.getString(R.string.dropdown, st.size.toString())
         styleButton.text = context.getString(R.string.dropdown, st.heading.label)
         doneButton.visibility = if (isEditing) View.VISIBLE else View.GONE
+        linkButton.visibility = if (isEditing) View.VISIBLE else View.GONE
         alignButtons[currentAlign]?.let { if (alignGroup.checkedButtonId != it) alignGroup.check(it) }
         bulletsButton.isChecked = isList(checklist = false)
         checklistButton.isChecked = isList(checklist = true)

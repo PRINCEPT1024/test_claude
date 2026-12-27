@@ -75,8 +75,9 @@ SECTIONS = [
     ]),
     ("Sharing", [
         "Notes leave the app only when you share or export them, and only to the app or place you pick. What "
-        "other apps share into InkNotes is saved as a note on your device. Your data is never sold or shared "
-        "for advertising.",
+        "other apps share into InkNotes is saved as a note on your device. Links between notes stay inside the "
+        "app; a link to a protected or hidden note never copies its words into another note. Your data is never "
+        "sold or shared for advertising.",
     ]),
     ("Children", [
         "InkNotes is not directed at children under 13.",

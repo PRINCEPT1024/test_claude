@@ -534,6 +534,17 @@
                 android:tooltipText="@string/checklist"
                 app:icon="@drawable/ic_checklist" />
 
+            <!-- Link the selected words to a notebook, section, note or place (shown while typing). -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/text_link"
+                style="@style/FormatIconToggle"
+                android:layout_marginEnd="4dp"
+                android:checkable="false"
+                android:contentDescription="@string/link"
+                android:tooltipText="@string/link"
+                android:visibility="gone"
+                app:icon="@drawable/ic_link" />
+
             <com.google.android.material.button.MaterialButtonToggleGroup
                 android:id="@+id/text_align"
                 android:layout_width="wrap_content"

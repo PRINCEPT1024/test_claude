@@ -57,7 +57,29 @@ class InkHighlightSpan(private val argb: Int) : BackgroundColorSpan(argb), InkSp
     override val value get() = argb.toString()
 }
 
+/**
+ * A link ([com.inknotes.app.model.NoteLink] uri in [value]): blue and underlined, or grey when
+ * what it points to no longer exists ([RichText.missingTargets]).
+ */
+class InkLinkSpan(val uri: String) : android.text.style.CharacterStyle(), android.text.style.UpdateAppearance, InkSpan {
+    override val kind get() = SpanKind.LINK
+    override val value get() = uri
+
+    override fun updateDrawState(tp: android.text.TextPaint) {
+        val id = com.inknotes.app.model.NoteLink.parse(uri)?.targetId
+        tp.color = if (id != null && id in RichText.missingTargets) RichText.MISSING_LINK_COLOR else RichText.LINK_COLOR
+        tp.isUnderlineText = true
+    }
+}
+
 object RichText {
+
+    /** Link text colour: a blue that reads on white, cream and dark pages. */
+    val LINK_COLOR = Color.rgb(0x2B, 0x6C, 0xD8)
+    val MISSING_LINK_COLOR = Color.rgb(0x9A, 0x9A, 0x9A)
+
+    /** Notes and folders that links point at but that no longer exist (shown grey). */
+    @Volatile var missingTargets: Set<String> = emptySet()
 
     enum class Font(val family: String, val label: String) {
         SANS("sans-serif", "Sans"),
@@ -114,6 +136,7 @@ object RichText {
         SpanKind.FONT -> InkFontSpan(value)
         SpanKind.COLOR -> value.toIntOrNull()?.let { InkColorSpan(it) }
         SpanKind.HIGHLIGHT -> value.toIntOrNull()?.let { InkHighlightSpan(it) }
+        SpanKind.LINK -> if (value.isNotEmpty()) InkLinkSpan(value) else null
     }
 
     /**
