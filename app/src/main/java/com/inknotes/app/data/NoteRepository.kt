@@ -129,11 +129,68 @@ class NoteRepository private constructor(context: Context) {
         }
     }
 
-    /** meta.json is never encrypted (the shelf lists titles), so an encrypted note's has no words. */
+    /**
+     * meta.json is never encrypted (the shelf lists titles), so an encrypted note's has no words.
+     * Others get, besides their typed and handwritten words, the words read from their pictures
+     * and PDF pages ([com.inknotes.app.model.OcrIndex]).
+     */
     private fun writeMeta(doc: NoteDocument) {
         val json = if (cipher.isEncrypted(doc.id)) JSONObject(NoteSerializer.metaJson(doc)).put("text", "").toString()
-        else NoteSerializer.metaJson(doc)
+        else {
+            val o = JSONObject(NoteSerializer.metaJson(doc))
+            val read = ocrIndex(doc.id).searchText(doc.images.map { it.fileName }, doc.pdf != null)
+            if (read.isNotEmpty()) o.put("text", (o.optString("text") + "\n" + read).trim())
+            o.toString()
+        }
         writeAtomically(File(noteDir(doc.id), NoteCipher.META_FILE), json)
+    }
+
+    // ------------------------------------------------------------------ words in pictures and PDFs
+
+    /** Called when a note gets new pictures or a PDF (to read their words in the background). */
+    @Volatile var onMediaAdded: (() -> Unit)? = null
+
+    private fun ocrFile(id: String) = File(noteDir(id), com.inknotes.app.model.OcrIndex.FILE)
+
+    /** Words read so far from note [id]'s pictures and PDF (empty for encrypted notes). */
+    fun ocrIndex(id: String): com.inknotes.app.model.OcrIndex {
+        if (cipher.isEncrypted(id)) return com.inknotes.app.model.OcrIndex()
+        val f = ocrFile(id)
+        return com.inknotes.app.model.OcrIndex.fromJson(if (f.isFile) runCatching { f.readText() }.getOrNull() else null)
+    }
+
+    /**
+     * What of note [id] is still to be read: pictures and PDF pages. Encrypted notes are never
+     * read (their words aren't searchable from the shelf anyway). Cheap: only the folder is
+     * listed, the note itself isn't loaded (call on [dispatcher]).
+     */
+    fun ocrPending(id: String): List<String> {
+        if (!noteDir(id).isDirectory || cipher.isEncrypted(id)) return emptyList()
+        val idx = ocrIndex(id)
+        val images = imagesDir(id).list()?.filter { !it.endsWith(".tmp") }.orEmpty()
+        var pages = 0
+        val pdf = File(noteDir(id), "pdf").listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".pdf") }
+        if (pdf != null) {
+            if (idx.pdfPages < 0) {
+                idx.pdfPages = runCatching { PdfPageCache.pageSizes(pdf).size }.getOrDefault(0)
+                writeAtomically(ocrFile(id), idx.toJson())
+            }
+            pages = idx.pdfPages
+        }
+        return idx.pending(images, pages)
+    }
+
+    /** The note's PDF file, if it has one (unencrypted notes only). */
+    fun ocrPdf(id: String): File? =
+        if (cipher.isEncrypted(id)) null else File(noteDir(id), "pdf").listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".pdf") }
+
+    /** Keep words read from note [id] and refresh its search words (call on [dispatcher]). */
+    fun saveOcr(id: String, read: Map<String, String>) {
+        if (read.isEmpty() || !noteDir(id).isDirectory || cipher.isEncrypted(id)) return
+        val idx = ocrIndex(id)
+        idx.texts.putAll(read)
+        writeAtomically(ocrFile(id), idx.toJson())
+        load(id)?.let { writeMeta(it) }
     }
 
     fun rename(id: String, title: String) {
@@ -143,6 +200,46 @@ class NoteRepository private constructor(context: Context) {
         save(doc, null)
     }
 
+    /** Ids of every stored note, including those in Recently deleted (call on [dispatcher]). */
+    fun allNoteIds(): Set<String> =
+        root.listFiles { f -> f.isDirectory && File(f, NoteCipher.META_FILE).exists() }?.map { it.name }?.toSet().orEmpty()
+
+    /** Move a note to Recently deleted (call on [dispatcher]). */
+    fun trashNote(id: String) = updateLibrary { it.trashNote(id, System.currentTimeMillis()) }
+
+    /** Move a notebook or section, with what is in it, to Recently deleted (call on [dispatcher]). */
+    fun trashFolder(id: String) = updateLibrary { it.trashFolder(id, System.currentTimeMillis()) }
+
+    /** Delete a notebook or section and every note in it for good (call on [dispatcher]). */
+    fun deleteFolderForever(id: String) {
+        for (note in library().notesUnder(id, allNoteIds())) delete(note)
+        updateLibrary { it.removeFolderForever(id) }
+    }
+
+    /**
+     * Delete for good what has been in Recently deleted for [com.inknotes.app.model.Trash.KEEP_DAYS]
+     * days. Returns how many notes went (call on [dispatcher]).
+     */
+    fun purgeTrash(now: Long = System.currentTimeMillis()): Int {
+        val lib = library()
+        val ids = allNoteIds()
+        var removed = 0
+        for (f in lib.folders.toList()) {
+            if (lib.folder(f.id) != null && com.inknotes.app.model.Trash.expired(f.trashedAt, now)) {
+                removed += lib.notesUnder(f.id, ids).size
+                deleteFolderForever(f.id)
+            }
+        }
+        for (id in ids) {
+            if (com.inknotes.app.model.Trash.expired(library().placement(id).trashedAt, now) && noteDir(id).isDirectory) {
+                delete(id)
+                removed++
+            }
+        }
+        return removed
+    }
+
+    /** Delete a note and its files for good. */
     fun delete(id: String) {
         noteDir(id).deleteRecursively()
         Keys.forgetNote(id)
@@ -299,6 +396,7 @@ class NoteRepository private constructor(context: Context) {
             if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
             save(doc, thumb?.let { framedThumbnail(it) })
             thumb?.recycle()
+            onMediaAdded?.invoke()
             id
         } catch (e: Exception) {
             noteDir(id).deleteRecursively()
@@ -344,6 +442,25 @@ class NoteRepository private constructor(context: Context) {
         save(doc, thumb)
         thumb?.recycle()
         imported.forEach { it.bitmap.recycle() }
+        onMediaAdded?.invoke()
+        return id
+    }
+
+    /**
+     * Make a new note holding [text] (shared from another app) in one text box. Returns its id
+     * (call on [dispatcher]).
+     */
+    fun importText(text: String, title: String, placement: NotePlacement?): String {
+        val id = newId()
+        val doc = NoteDocument.create(id, title = title)
+        doc.texts += com.inknotes.app.model.TextItem(
+            newId(), PageLayout.PAGE_MARGIN, PageLayout.PAGE_MARGIN, com.inknotes.app.canvas.NoteRenderer.MAX_TEXT_WIDTH,
+            text.trim(), android.graphics.Color.BLACK, com.inknotes.app.text.RichText.DEFAULT_SIZE.toFloat(), pinned = false, z = 1,
+        )
+        if (placement != null) updateLibrary { lib -> lib.update(id) { placement } }
+        val thumb = runCatching { com.inknotes.app.canvas.NoteRenderer().renderThumbnail(doc, { null }, 480, 360) }.getOrNull()
+        save(doc, thumb)
+        thumb?.recycle()
         return id
     }
 

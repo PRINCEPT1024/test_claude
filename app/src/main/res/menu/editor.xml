@@ -64,6 +64,11 @@
             android:id="@+id/action_export_pdf"
             android:title="@string/save_pdf"
             app:showAsAction="never" />
+
+        <item
+            android:id="@+id/action_open_beside"
+            android:title="@string/beside_open"
+            app:showAsAction="never" />
     </group>
 
     <group android:id="@+id/group_setup">

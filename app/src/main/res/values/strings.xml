@@ -7,7 +7,10 @@
     <string name="delete">Delete</string>
     <string name="delete_note">Delete note</string>
     <string name="delete_note_q">Delete this note?</string>
-    <string name="delete_note_msg">The note and its pictures will be permanently removed.</string>
+    <plurals name="delete_note_msg">
+        <item quantity="one">It moves to Recently deleted, where you can restore it for %d day.</item>
+        <item quantity="other">It moves to Recently deleted, where you can restore it for %d days.</item>
+    </plurals>
 
     <string name="tool_select">Select &amp; move</string>
     <string name="tool_pen">Pen</string>
@@ -262,7 +265,10 @@
     <string name="untitled_section">Untitled section</string>
     <string name="cover_colour">Cover colour</string>
     <string name="delete_folder_q">Delete “%s”?</string>
-    <string name="delete_folder_msg">Its notes and sections are kept and move up a level, keeping its password if it has one.</string>
+    <plurals name="delete_folder_msg">
+        <item quantity="one">It moves to Recently deleted with its sections and notes. You can restore it for %d day.</item>
+        <item quantity="other">It moves to Recently deleted with its sections and notes. You can restore it for %d days.</item>
+    </plurals>
 
     <!-- Backup -->
     <string name="backup_now">Back up now…</string>
@@ -560,4 +566,75 @@
     <string name="save_pdf">Save as PDF…</string>
     <string name="insert">Insert</string>
     <string name="note_dates_short">Edited %1$s  ·  Created %2$s</string>
+
+    <!-- Recently deleted -->
+    <string name="trash">Recently deleted</string>
+    <plurals name="trash_explain">
+        <item quantity="one">Deleted notes and notebooks stay here for %d day, then they are deleted for good. Protected ones stay encrypted.</item>
+        <item quantity="other">Deleted notes and notebooks stay here for %d days, then they are deleted for good. Protected ones stay encrypted.</item>
+    </plurals>
+    <string name="trash_empty">Nothing here. When you delete a note or a notebook, you can get it back from here.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_restored">“%s” is back where it was</string>
+    <string name="trash_forever">Delete forever</string>
+    <string name="trash_forever_q">Delete “%s” forever?</string>
+    <string name="trash_empty_q">Delete everything here forever?</string>
+    <string name="trash_forever_msg">This can’t be undone.</string>
+    <string name="trash_empty_all">Empty Recently deleted</string>
+    <string name="trash_last_day">deleted for good tomorrow</string>
+    <plurals name="trash_days_left">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
+    <string name="trash_kind_notebook">Notebook</string>
+    <string name="trash_kind_section">Section of %s</string>
+    <string name="trash_kind_note">Note</string>
+    <string name="trash_kind_note_in">Note in %s</string>
+    <string name="trash_moved_note">Note moved to Recently deleted</string>
+    <string name="trash_moved_folder">“%s” moved to Recently deleted</string>
+    <string name="more_actions">More options</string>
+
+    <!-- Fingerprint / face unlock -->
+    <string name="biometric_setting">Fingerprint unlock</string>
+    <string name="biometric_setting_on">Fingerprint unlock is on. Type a password once more to set it up for that notebook.</string>
+    <string name="biometric_setting_off">Fingerprint unlock is off. Passwords only from now on.</string>
+    <string name="biometric_use_password">Use password</string>
+    <string name="biometric_offer_title">Unlock with fingerprint next time?</string>
+    <string name="biometric_offer_msg">Your fingerprint or face will open “%s” without typing the password. The password keeps working too.</string>
+    <string name="biometric_offer_msg_plain">Your fingerprint or face will open this without typing the password. The password keeps working too.</string>
+    <string name="biometric_offer_yes">Use fingerprint</string>
+    <string name="biometric_offer_no">Not now</string>
+    <string name="biometric_on">Fingerprint unlock is set up</string>
+    <string name="biometric_failed">Fingerprint unlock couldn’t be set up on this phone</string>
+    <string name="biometric_reset">Fingerprints changed on this phone, so type the password once to turn fingerprint unlock back on</string>
+
+    <!-- Sharing into InkNotes from other apps -->
+    <string name="share_in_label">InkNotes</string>
+    <string name="share_in_title">Save to InkNotes</string>
+    <string name="share_in_save">Save</string>
+    <string name="share_in_kind_pdf">A PDF: each page becomes a sheet you can write on.</string>
+    <plurals name="share_in_kind_pictures">
+        <item quantity="one">A picture, on a sheet you can write on.</item>
+        <item quantity="other">%d pictures, one per sheet.</item>
+    </plurals>
+    <string name="share_in_kind_text">Text, in a text box you can edit.</string>
+    <string name="share_in_notebook">Notebook: %s</string>
+    <string name="share_in_no_notebook">None</string>
+    <string name="share_in_pick_notebook">Put it in</string>
+    <string name="share_in_open">Open the note after saving</string>
+    <string name="share_in_saving">Saving to InkNotes…</string>
+    <string name="share_in_saved">Saved “%s” in InkNotes</string>
+    <string name="share_in_failed">Couldn’t read what was shared</string>
+    <string name="share_in_nothing">InkNotes can take PDFs, pictures and text</string>
+
+    <!-- Two notes side by side -->
+    <string name="beside_open">Open another note beside…</string>
+    <string name="beside_open_note">Open in a window beside</string>
+    <string name="beside_pick">Open beside this note</string>
+    <string name="beside_none">There’s no other note to open</string>
+    <string name="beside_already_open">That note is already open in another window</string>
+
+    <!-- Low-latency pen -->
+    <string name="low_latency_pen">Low-latency pen (test)</string>
+    <string name="low_latency_pen_sub">Draw the line straight to the screen so it follows the pen more closely. Turn off if lines flicker.</string>
 </resources>

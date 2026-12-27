@@ -10,7 +10,7 @@ Run from the repository root:  python3 docs/make_privacy_policy.py
 import html
 import pathlib
 
-EFFECTIVE = "19 December 2026"
+EFFECTIVE = "27 December 2026"
 # The name shown as the developer on Google Play, and a support email. The in-app copy points to
 # the store listing instead, so it never shows these placeholders.
 DEVELOPER = "[Developer name as shown on Google Play]"
@@ -36,6 +36,10 @@ SECTIONS = [
             "with AES-256-GCM, using a key that only your password can unlock. Passwords themselves are never stored.",
             "Titles, dates and author names are not encrypted, so the bookshelf can show them.",
             "A forgotten password can’t be recovered by anyone, including the developer.",
+            "If you turn on fingerprint or face unlock, the key of that password is sealed by a key kept in your "
+            "phone’s secure hardware (Android Keystore), usable only right after your fingerprint or face is "
+            "checked by Android. The app never sees your fingerprint or face, and this sealed key is never backed "
+            "up or sent anywhere. Turning the option off deletes it.",
         ]),
     ]),
     ("Microphone", [
@@ -54,6 +58,12 @@ SECTIONS = [
         "handwriting or notes. See Google’s privacy policy (" + GOOGLE_PRIVACY + ") and ML Kit’s data "
         "disclosure (" + MLKIT_DISCLOSURE + ").",
     ]),
+    ("Words in pictures and PDFs (Google ML Kit)", [
+        "So that search can find words printed or written in your pictures and imported PDFs, the app reads "
+        "them on your device with ML Kit text recognition, provided by Google Play services, which downloads "
+        "its model. The pictures and pages are not sent anywhere; the words found stay in the note’s folder. "
+        "Password-protected and hidden notes are not read. ML Kit’s data disclosure above applies.",
+    ]),
     ("Backups", [
         ("ul", [
             "Backups you make in the app are saved where you choose, for example in your Google Drive. "
@@ -64,14 +74,17 @@ SECTIONS = [
         ]),
     ]),
     ("Sharing", [
-        "Notes leave the app only when you share or export them, and only to the app or place you pick. Your "
-        "data is never sold or shared for advertising.",
+        "Notes leave the app only when you share or export them, and only to the app or place you pick. What "
+        "other apps share into InkNotes is saved as a note on your device. Your data is never sold or shared "
+        "for advertising.",
     ]),
     ("Children", [
         "InkNotes is not directed at children under 13.",
     ]),
     ("Deleting your data", [
-        "Delete notes and notebooks in the app. Uninstalling InkNotes, or clearing its storage in Android’s "
+        "Delete notes and notebooks in the app: they wait in Recently deleted for 30 days (still encrypted if "
+        "they were protected) and are then removed for good, or straight away if you delete them there. "
+        "Uninstalling InkNotes, or clearing its storage in Android’s "
         "settings, removes everything it stored on the device. Backup files you saved elsewhere stay until "
         "you delete them.",
     ]),

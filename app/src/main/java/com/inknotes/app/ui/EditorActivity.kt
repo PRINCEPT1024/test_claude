@@ -255,7 +255,15 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             applyToolSettings()
         }
 
+        applyLowLatencyPen()
         val noteId = intent.getStringExtra(EXTRA_NOTE_ID)
+        if (noteId != null && !SideBySide.claim(noteId, this)) {
+            // Already open in the window beside this one: two copies would overwrite each other.
+            android.widget.Toast.makeText(this, R.string.beside_already_open, android.widget.Toast.LENGTH_LONG).show()
+            notMine = true
+            finish()
+            return
+        }
         if (noteId == null) {
             openDocument(null)
         } else {
@@ -684,6 +692,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
             R.id.action_undo -> { textController.finish(); canvasView.undo() }
             R.id.action_redo -> { textController.finish(); canvasView.redo() }
             R.id.action_rename -> showRenameDialog()
+            R.id.action_open_beside -> SideBySide.pickAndOpen(this, doc?.id)
             R.id.action_reset_view -> canvasView.resetView()
             R.id.action_record -> { textController.finish(); audio.toggleRecording(); invalidateOptionsMenu() }
             R.id.action_recordings -> { textController.finish(); audio.showRecordings() }
@@ -747,6 +756,13 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 prefs.edit().putBoolean(KEY_SPELLCHECK, on).apply()
                 if (on && !AutoCorrector.isSpellCheckerAvailable(this)) showSpellCheckerOff()
             }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            sheet.toggle(getString(R.string.low_latency_pen), getString(R.string.low_latency_pen_sub), R.drawable.ic_schedule, prefs.getBoolean(KEY_LOW_LATENCY, false)) { on ->
+                prefs.edit().putBoolean(KEY_LOW_LATENCY, on).apply()
+                applyLowLatencyPen()
+            }
+        }
+        sheet
             .section(getString(R.string.settings_appearance))
             .action(getString(R.string.theme), icon = R.drawable.ic_palette) { ThemeSettings.showDialog(this) }
         // Only matters while the app is dark.
@@ -759,6 +775,16 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         sheet.section(null)
             .action(getString(R.string.keyboard_shortcuts), icon = R.drawable.ic_keyboard) { requestShowKeyboardShortcuts() }
             .show()
+    }
+
+    /** The low-latency pen layer over the page, when turned on (Android 10+). */
+    private fun applyLowLatencyPen() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q || !prefs.getBoolean(KEY_LOW_LATENCY, false)) {
+            canvasView.frontInk = null
+        } else if (canvasView.frontInk == null) {
+            val container = canvasView.parent as ViewGroup
+            canvasView.frontInk = com.inknotes.app.canvas.FrontInkLayer(container, container.indexOfChild(canvasView) + 1)
+        }
     }
 
     /** New notes start with whichever layout the user picked most recently. */
@@ -1172,11 +1198,10 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
     private fun askDeleteNote(d: NoteDocument) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_note_q)
-            .setMessage(R.string.delete_note_msg)
+            .setMessage(resources.getQuantityString(R.plurals.delete_note_msg, com.inknotes.app.model.Trash.KEEP_DAYS, com.inknotes.app.model.Trash.KEEP_DAYS))
             .setPositiveButton(R.string.delete) { _, _ ->
-                doc = null
-                dirty = false
-                repo.appScope.launch { repo.delete(d.id) }
+                // Saved as usual when the screen closes, so it can be restored as it is now.
+                repo.appScope.launch { repo.trashNote(d.id) }
                 finish()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -1729,8 +1754,12 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         indexHandwriting()
     }
 
+    /** The note was already open in another window, so this one closed straight away. */
+    private var notMine = false
+
     override fun onDestroy() {
         super.onDestroy()
+        canvasView.frontInk = null
         clipboard.removePrimaryClipChangedListener(clipListener)
         audio.release(isFinishing)
         canvasView.pdfPages = null
@@ -1741,12 +1770,20 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
                 val copy = d.snapshotCopy()
                 repo.appScope.launch {
                     if (copy.isEmpty && copy.title.isBlank()) repo.delete(copy.id) // don't keep empty notes
-                    else repo.deleteUnusedImages(copy)
+                    else {
+                        repo.deleteUnusedImages(copy)
+                        // New pictures: read their words for search.
+                        if (copy.images.isNotEmpty()) repo.onMediaAdded?.invoke()
+                    }
                 }
             }
         }
-        // After the last save (queued on the same thread), the note's key need not be kept any more.
-        intent.getStringExtra(EXTRA_NOTE_ID)?.let { id -> repo.appScope.launch { com.inknotes.app.data.Keys.unpin(id) } }
+        if (notMine) return
+        intent.getStringExtra(EXTRA_NOTE_ID)?.let { id ->
+            SideBySide.release(id, this)
+            // After the last save (queued on the same thread), the note's key need not be kept any more.
+            repo.appScope.launch { com.inknotes.app.data.Keys.unpin(id) }
+        }
     }
 
     /** Snapshot on the main thread, write on the IO thread. */
@@ -1821,6 +1858,7 @@ class EditorActivity : AppCompatActivity(), NoteCanvasView.Listener {
         private const val KEY_STYLUS_ONLY = "stylus_only"
         private const val KEY_SHAPE_SNAP = "shape_snap"
         private const val KEY_SPELLCHECK = "spellcheck"
+        private const val KEY_LOW_LATENCY = "low_latency_pen"
         private const val KEY_STYLUS_PROMPTED = "stylus_prompted"
         private const val KEY_PIN_HINT_SHOWN = "pin_hint_shown"
         private const val KEY_DEFAULT_LAYOUT = "default_layout"

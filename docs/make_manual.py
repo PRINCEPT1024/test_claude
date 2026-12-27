@@ -277,13 +277,14 @@ FREE_FEATURES = [
              "<b>Add to favourites</b>, <b>Share notebook…</b>, <b>Protect with password…</b>, "
              "<b>Move to hidden shelf</b> (notebooks) or <b>Delete</b>. Favourite notebooks are listed first "
              "in the <b>Favourites</b> tab.",
-             "Every delete asks first, in a pop-up, before anything is removed.",
+             "Every delete asks first, in a pop-up. Deleted notes and notebooks go to <b>Recently deleted</b> "
+             "for 30 days, so you can bring them back (see A16).",
          ],
          how_it_works=[
              "Notebooks and sections are folders stored on your phone. A note belongs to at most one folder; "
              "tags are labels, so a note can carry any number of them.",
-             "Deleting a notebook or section never deletes notes: its notes and sections move up one level, "
-             "keeping the notebook’s password and hidden-shelf place if it had them.",
+             "Deleting a notebook or section moves it, with its sections and notes, to Recently deleted; "
+             "restoring it brings everything back in place.",
              "Tags are stored in lower case without duplicates, so <i>Exam</i> and <i>exam</i> are the same tag.",
              "A notebook counts as modified when any note in it, or in one of its sections, changes; an empty "
              "notebook counts from the day it was made. Equal dates fall back to A–Z.",
@@ -305,7 +306,8 @@ FREE_FEATURES = [
              "alongside the note. It only re-reads a note when its ink has changed.",
              "The handwriting model downloads once (about 20 MB), on Wi-Fi, the first time a note contains "
              "handwriting. After that, reading happens entirely on the phone.",
-             "Recording transcripts (see A7) are included in search too.",
+             "Recording transcripts (see A7) are included in search too, and so are the words printed or "
+             "written in your pictures and imported PDFs (see A19).",
          ],
          good="A note you have just written may not be findable by its handwriting until you have left it once "
               "and the model has finished downloading. Recognition follows your phone’s language and falls "
@@ -662,6 +664,133 @@ FREE_FEATURES = [
              ["Good", "I remembered", "1 day, then 3 days, then the gap keeps multiplying"],
              ["Easy", "Too easy", "4 days at first, then much longer gaps"],
          ], [22 * mm, 48 * mm, W - 2 * MARGIN - 70 * mm], accent=FREE)]),
+    dict(num="A16", title="Recently deleted: get deleted things back", group="free",
+         where="Bookshelf ⋮ → <b>Recently deleted</b>.",
+         what="Deleting a note or a notebook no longer removes it straight away. It waits in Recently deleted "
+              "for 30 days, so a mistake can be undone.",
+         how_to=[
+             "Delete a note or a notebook as before (long-press → <b>Delete</b>, or ⋮ → <b>Delete note</b> in a "
+             "note). The pop-up says it moves to Recently deleted. Right after, an <b>Undo</b> button appears "
+             "at the bottom of the screen for a few seconds.",
+             "Later, open Bookshelf ⋮ → <b>Recently deleted</b>. Each item shows what it is, where it was and "
+             "how many days are left.",
+             "Tap an item, or <b>Restore</b>, to put it back exactly where it was, with its tags, favourite "
+             "mark, author and password.",
+             "To remove something for good now: its ⋮ → <b>Delete forever</b>. To clear everything: ⋮ at the "
+             "top → <b>Empty Recently deleted</b>. Protected items ask for their password first.",
+         ],
+         how_it_works=[
+             "A deleted notebook takes its sections and notes with it, and restoring it brings them all back. "
+             "A note you deleted on its own before stays in Recently deleted when its notebook comes back.",
+             "Nothing is moved or decrypted: protected notes stay encrypted the whole time, and things from "
+             "the hidden shelf are only listed while the hidden shelf is open.",
+             "After 30 days, items are deleted for good the next time you open the app.",
+             "Items in Recently deleted don’t appear on the shelf, in lists, search, Today or flashcard review.",
+         ]),
+    dict(num="A17", title="Unlock with your fingerprint or face", group="free",
+         where="Offered right after you type a password. Turn it on or off: Bookshelf ⋮ → <b>Fingerprint unlock</b>.",
+         what="Open protected notebooks, notes and the hidden shelf with a touch instead of typing the password. "
+              "The password always keeps working.",
+         how_to=[
+             "Open a protected notebook or note and type its password as usual. The app asks "
+             "<i>Unlock with fingerprint next time?</i> Tap <b>Use fingerprint</b> and touch the sensor (or "
+             "look at the phone).",
+             "From then on, opening it shows the fingerprint prompt. Tap <b>Use password</b> on the prompt if "
+             "you prefer to type it.",
+             "<b>Not now</b> isn’t asked again for that password. Each password is set up separately.",
+             "Deleting a protected item also accepts your fingerprint. Removing or changing a password "
+             "always needs the password typed.",
+             "To stop using it everywhere, untick Bookshelf ⋮ → <b>Fingerprint unlock</b>. Ticking it again "
+             "lets the app offer it again.",
+         ],
+         how_it_works=[
+             "Your fingerprint or face never reaches the app: Android checks it. The key that opens the notes is "
+             "sealed by a key in the phone’s secure hardware (Android Keystore) that only works right after "
+             "a successful check, so it is as safe as the phone’s own lock.",
+             "It skips the slow password stretching, so unlocking is instant.",
+             "If you add a new fingerprint or face to the phone, Android cancels the hardware key on purpose. "
+             "The app then asks for the password once and offers to set fingerprint unlock up again.",
+             "The sealed keys are never backed up or copied to another phone. Changing or removing a password "
+             "forgets its fingerprint unlock.",
+             "Needs a phone with a strong (Class 3) fingerprint or face sensor. The menu item is hidden on "
+             "phones without one.",
+         ]),
+    dict(num="A18", title="Save to InkNotes from other apps", group="free",
+         where="Any app’s <b>Share</b> button → <b>InkNotes</b>.",
+         what="Send a PDF from your email, photos from the gallery or text from a web page straight into a new note.",
+         how_to=[
+             "In the other app, tap <b>Share</b> and choose <b>InkNotes</b>.",
+             "A small window opens over that app. Check the note’s name (taken from the file name, the "
+             "subject or the first line of the text) and add an author if you like.",
+             "Tap <b>Notebook</b> to choose where it goes (or leave it at <i>None</i> for a loose note). A "
+             "protected notebook asks for its password first.",
+             "Leave <b>Open the note after saving</b> ticked to go straight to it, or untick it to stay in "
+             "the app you were using. Tap <b>Save</b>.",
+         ],
+         how_it_works=[
+             "A PDF becomes a note with one sheet per page to write on, as with Import. Pictures become one "
+             "note with a picture per sheet. Text becomes a note with one text box you can edit.",
+             "The file is copied into InkNotes, so the note keeps working if the original is deleted.",
+             "Notebooks on the hidden shelf are only offered while the hidden shelf is open.",
+         ]),
+    dict(num="A19", title="Search inside PDFs and pictures", group="free",
+         where="Automatic. Use <b>Search</b> as usual.",
+         what="Search finds words printed or handwritten in your imported PDFs, scanned pages and photos (a "
+              "whiteboard, a slide), not only in typed text and your own ink.",
+         how_to=[
+             "Import a PDF or pictures, share them into InkNotes, or insert a picture into a note.",
+             "Give the app a moment: the pages are read in the background.",
+             "Search for a word on the page. The result shows the line it was found in.",
+         ],
+         how_it_works=[
+             "Reading uses Google ML Kit text recognition on the phone, provided by Google Play services. "
+             "Pictures and pages are never sent anywhere.",
+             "It runs when the battery isn’t low, a page at a time, and picks up where it left off. A long "
+             "book can take a few minutes the first time. Only new pictures and pages are read later.",
+             "Password-protected and hidden notes are not read, because their contents are never searchable "
+             "from the shelf.",
+             "Deleting a picture from a note also removes its words from search. Recognition is best for "
+             "printed Latin-alphabet text; neat handwriting in photos often works too.",
+         ]),
+    dict(num="A20", title="Two notes side by side", group="free",
+         where="In a note: ⋮ → <b>Open another note beside…</b>. On a tablet: long-press a note → "
+               "<b>Open in a window beside</b>.",
+         what="Read a lecture PDF on one side and write your notes on the other, or compare two notes.",
+         how_to=[
+             "Open the first note, then ⋮ → <b>Open another note beside…</b> and pick the second note. The "
+             "most recently used notes are at the top.",
+             "Android splits the screen and opens it next to the first. Drag the bar between them to change "
+             "their sizes.",
+             "Each side is a full editor with its own tools. Close one with its back arrow.",
+         ],
+         how_it_works=[
+             "It uses Android’s split screen, so it works best on tablets and foldables. On a phone the note "
+             "may open full screen instead; switch between them with the recent-apps button.",
+             "A note can be open in one window at a time, so two copies never overwrite each other.",
+             "A protected note asks for its password in its own window.",
+         ]),
+    dict(num="A21", title="Faster pen", group="free",
+         where="Automatic. The extra low-latency mode: in a note, ⋮ → <b>Settings…</b> → "
+               "<b>Low-latency pen (test)</b> (Android 10 and newer).",
+         what="The line follows the pen more closely, so writing feels more like paper.",
+         how_to=[
+             "Nothing to do for the basic improvements: they are always on.",
+             "To try the low-latency mode, open ⋮ → <b>Settings…</b> in any note and turn on "
+             "<b>Low-latency pen (test)</b>. Write a few lines to compare.",
+             "If lines flicker or look wrong on your device, turn it off again.",
+         ],
+         how_it_works=[
+             "Always on: pen movements are handled the moment they arrive instead of once per screen refresh, "
+             "and with a stylus the app draws a short predicted stretch just ahead of the nib "
+             "(androidx.input motion prediction). The prediction is shown only, never saved.",
+             "Low-latency mode: the stroke being written is drawn straight into the picture the screen is "
+             "showing (front-buffered rendering, from Google’s androidx.graphics library), skipping one to "
+             "three frames of waiting. It uses the app’s own pens, so the line doesn’t change when you lift "
+             "the pen.",
+             "The highlighter, and shapes you hold to snap, are always drawn the normal way.",
+         ],
+         good="The low-latency mode depends on the phone’s graphics hardware and hasn’t been tested on every "
+              "device yet, which is why it is off to start with."),
 ]
 
 
@@ -683,8 +812,9 @@ def build(path):
     groups = box([Badge("ALL FEATURES · FREE", FREE, FREE_BG), Spacer(1, 6),
                   P("<b>Everything runs in the app, without an account or API key</b>"), Spacer(1, 3),
                   P("Notebooks, search, backup, PDF import, sharing, audio, transcription, handwriting to text, "
-                    "maths, smart ink, focus mode, the review queue, dictation, privacy and flashcard review. "
-                    "15 features.", "small")], FREE_BG, FREE)
+                    "maths, smart ink, focus mode, the review queue, dictation, privacy, flashcard review, "
+                    "Recently deleted, fingerprint unlock, saving from other apps, search inside PDFs and pictures, "
+                    "two notes side by side and a faster pen. 21 features.", "small")], FREE_BG, FREE)
     story += [groups, Spacer(1, 30 * mm),
               P("Edition: December 2026. Applies to the InkNotes debug build from the "
                 "<i>claude/android-notes-media-canvas-x026m5</i> branch.", "small"),
@@ -719,6 +849,12 @@ def build(path):
         ("A13", "Dictation (speech to text)", "Text bar → microphone", "Phone-dependent"),
         ("A14", "Passwords, encryption, hidden shelf", "Long-press a book; Bookshelf ⋮", "No"),
         ("A15", "Review flashcards", "Note ⋮; Bookshelf ⋮; Today", "No"),
+        ("A16", "Recently deleted", "Bookshelf ⋮ → Recently deleted", "No"),
+        ("A17", "Fingerprint or face unlock", "After typing a password", "No"),
+        ("A18", "Save from other apps", "Other app → Share → InkNotes", "No"),
+        ("A19", "Search inside PDFs and pictures", "Automatic; Search", "Once (model)"),
+        ("A20", "Two notes side by side", "Note ⋮ → Open another note beside…", "No"),
+        ("A21", "Faster pen", "Automatic; Note ⋮ → Settings…", "No"),
     ]
     rows += [list(r) for r in overview_free]
     t = table(rows, [12 * mm, 62 * mm, 66 * mm, cw - 140 * mm])
@@ -728,14 +864,15 @@ def build(path):
     story += [P("Finding your way around", "h2")] + bullets([
         "<b>Bookshelf</b>: the first screen. Notebooks on the upper shelves, loose notes below, both A–Z. "
         "At the top are two tiles: <b>Today</b> (focus timer and review) and <b>Backup</b> (it shows when "
-        "the last automatic backup ran). The top bar has Search; its ⋮ menu has just the hidden shelf, "
-        "Theme and Privacy policy (and Review flashcards when you have some).",
+        "the last automatic backup ran). The top bar has Search; its ⋮ menu has the hidden shelf, "
+        "Recently deleted, Theme, Fingerprint unlock (on phones with a sensor) and Privacy policy (and Review "
+        "flashcards when you have some).",
         "<b>The + button</b> (bottom right) makes things: a <b>Note</b>, a <b>Notebook</b> (a <b>Section</b> "
         "inside a notebook) or an import from a PDF or pictures.",
         "<b>The bottom bar</b> switches between <b>Bookshelf</b>, <b>All notes</b>, <b>Recent</b> and "
         "<b>Favourites</b>.",
         "<b>Privacy policy</b>: Bookshelf ⋮ → <b>Privacy policy</b> shows what the app stores, what leaves the "
-        "phone (only ML Kit’s handwriting model download and diagnostics, and dictation if your phone’s "
+        "phone (only ML Kit’s model downloads and diagnostics, and dictation if your phone’s "
         "speech service is online) and how to delete your data.",
         "<b>Themed icon</b>: on Android 13 and newer, turning on <i>Themed icons</i> in the wallpaper "
         "settings shows InkNotes’ icon in your wallpaper colours.",
@@ -745,12 +882,13 @@ def build(path):
         "room). Under it, one short line says when the note was last edited and made. The tool row has pan, "
         "select, pen, highlighter, eraser, lasso and text, then <b>Insert</b> (a picture or a shape).",
         "<b>The note’s ⋮ menu</b> is in short groups: recording, focus and flashcards; rename, share and "
-        "<b>Save as PDF…</b>; <b>Page setup…</b> and <b>Settings…</b>; paste and reset zoom; delete.",
+        "<b>Save as PDF…</b> and <b>Open another note beside…</b>; <b>Page setup…</b> and <b>Settings…</b>; "
+        "paste and reset zoom; delete.",
         "<b>Page setup…</b> opens a panel with the page size (infinite canvas, A4 or Letter, portrait or "
         "landscape), the background (plain, ruled, grid, dots, to-do, Cornell, planner, music), the page "
         "colour and the header &amp; footer. Changes show on the page straight away.",
         "<b>Settings…</b> opens a panel of switches: draw with stylus only, hold to snap shapes, spelling "
-        "&amp; auto-correct, dark pages (in dark mode), plus Theme and Keyboard shortcuts.",
+        "&amp; auto-correct, low-latency pen (Android 10+), dark pages (in dark mode), plus Theme and Keyboard shortcuts.",
         "<b>Lasso → Smart</b>: select ink with the lasso tool, then tap Smart for handwriting, maths and smart-ink "
         "actions.",
         "On a phone, the microphone and focus timer move to the top of the ⋮ menu, with the same names.",
@@ -805,7 +943,20 @@ def build(path):
                      ["A screenshot of the hidden shelf or a protected note is black",
                       "That’s on purpose: private pages are blocked from screenshots and the recent-apps preview."],
                      ["A notebook asks for a password again",
-                      "Unlocks are forgotten after a minute in the background, so the password is asked again."]],
+                      "Unlocks are forgotten after a minute in the background, so the password is asked again."],
+                     ["Fingerprint unlock asks for the password",
+                      "A fingerprint or face was added to the phone, or there were too many tries. Type the "
+                      "password once; the app offers to set fingerprint unlock up again."],
+                     ["A deleted note isn’t in Recently deleted",
+                      "It was there for more than 30 days, or it is on the hidden shelf: open the hidden shelf "
+                      "first."],
+                     ["InkNotes isn’t in another app’s Share list",
+                      "It accepts PDFs, pictures and text. Other files (Word, PowerPoint) need saving as PDF first."],
+                     ["Words in a PDF aren’t found yet",
+                      "Reading runs in the background when the battery isn’t low, and needs Google Play services. "
+                      "Protected and hidden notes are never read."],
+                     ["Lines flicker with the low-latency pen",
+                      "Turn off ⋮ → Settings… → Low-latency pen (test) and tell the developer which phone it is."]],
                     [70 * mm, cw - 70 * mm], accent=FREE)]
 
     doc.multiBuild(story)

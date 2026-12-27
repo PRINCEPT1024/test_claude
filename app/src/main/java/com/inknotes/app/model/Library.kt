@@ -27,6 +27,8 @@ data class Folder(
     val hidden: Boolean = false,
     /** Its own password, needed to open or delete it. */
     val lock: Lock? = null,
+    /** When it was moved to Recently deleted (0: it wasn't). */
+    val trashedAt: Long = 0L,
 )
 
 /** Where a note is filed and how it is marked. Notes with no entry are unfiled, untagged. */
@@ -39,6 +41,8 @@ data class NotePlacement(
     val authorShort: String = "",
     val hidden: Boolean = false,
     val lock: Lock? = null,
+    /** When it was moved to Recently deleted (0: it wasn't). */
+    val trashedAt: Long = 0L,
 )
 
 /**
@@ -203,6 +207,26 @@ data class Lock(
     }
 }
 
+/** Something in Recently deleted: a note or a notebook / section ([isFolder]). */
+data class TrashEntry(val id: String, val isFolder: Boolean, val trashedAt: Long) {
+    /** Days left (started days count) before it is deleted for good. */
+    fun daysLeft(now: Long): Int = Trash.daysLeft(trashedAt, now)
+}
+
+/** How long Recently deleted keeps things. */
+object Trash {
+    const val KEEP_DAYS = 30
+    const val KEEP_MS = KEEP_DAYS * 24L * 60 * 60 * 1000
+
+    fun daysLeft(trashedAt: Long, now: Long): Int {
+        val day = 24L * 60 * 60 * 1000
+        val left = trashedAt + KEEP_MS - now
+        return if (left <= 0) 0 else ((left + day - 1) / day).toInt().coerceAtMost(KEEP_DAYS)
+    }
+
+    fun expired(trashedAt: Long, now: Long): Boolean = trashedAt > 0 && now - trashedAt >= KEEP_MS
+}
+
 /** Author names on covers and spines. */
 object Authors {
     /** Longest name that fits on a book on the shelf; longer ones need a short name. */
@@ -238,9 +262,9 @@ class Library(
 
     fun placement(noteId: String): NotePlacement = notes[noteId] ?: NotePlacement()
 
-    /** Notebooks (parent null) or the sections of [parentId], by name. */
+    /** Notebooks (parent null) or the sections of [parentId], by name; not those in Recently deleted. */
     fun children(parentId: String?): List<Folder> =
-        folders.filter { it.parentId == parentId }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        folders.filter { it.parentId == parentId && it.trashedAt == 0L }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
     /** [id] and everything inside it. */
     fun descendants(id: String): Set<String> {
@@ -323,6 +347,57 @@ class Library(
         return p.hidden || isFolderHidden(p.folderId)
     }
 
+    // ------------------------------------------------------------------ Recently deleted
+
+    /** Is [id] in Recently deleted, itself or through the notebook it is a section of? */
+    fun isFolderTrashed(id: String?): Boolean = path(id).any { it.trashedAt > 0 }
+
+    /** Is the note in Recently deleted, itself or through its notebook / section? */
+    fun isNoteTrashed(noteId: String): Boolean {
+        val p = placement(noteId)
+        return p.trashedAt > 0 || isFolderTrashed(p.folderId)
+    }
+
+    /** Notebooks and sections that aren't in Recently deleted. */
+    fun liveFolders(): List<Folder> = folders.filter { !isFolderTrashed(it.id) }
+
+    /** Move a note to Recently deleted; its files, filing and password stay as they are. */
+    fun trashNote(noteId: String, at: Long) = update(noteId) { it.copy(trashedAt = at) }
+
+    /** Move a notebook or section, with everything in it, to Recently deleted. */
+    fun trashFolder(id: String, at: Long) = updateFolder(id) { it.copy(trashedAt = at) }
+
+    fun restoreNote(noteId: String) = update(noteId) { it.copy(trashedAt = 0L) }
+
+    fun restoreFolder(id: String) = updateFolder(id) { it.copy(trashedAt = 0L) }
+
+    /**
+     * What Recently deleted lists: notes and folders deleted on their own, not those inside a
+     * deleted folder (they come back with it). Newest first.
+     */
+    fun trash(noteIds: Collection<String>): List<TrashEntry> {
+        val out = ArrayList<TrashEntry>()
+        for (f in folders) if (f.trashedAt > 0 && !isFolderTrashed(f.parentId)) out += TrashEntry(f.id, true, f.trashedAt)
+        for (id in noteIds) {
+            val p = notes[id] ?: continue
+            if (p.trashedAt > 0 && !isFolderTrashed(p.folderId)) out += TrashEntry(id, false, p.trashedAt)
+        }
+        return out.sortedByDescending { it.trashedAt }
+    }
+
+    /** The notes inside folder [id] and its sections (to delete them with it). */
+    fun notesUnder(id: String, all: Collection<String>): List<String> {
+        val ids = descendants(id)
+        return all.filter { placement(it).folderId in ids }
+    }
+
+    /** Remove folder [id] and its sections for good (their notes are deleted by the caller). */
+    fun removeFolderForever(id: String) {
+        val ids = descendants(id)
+        folders.removeAll { it.id in ids }
+        notes.keys.removeAll { notes[it]?.folderId in ids }
+    }
+
     /** Passwords guarding [id]: its own and those of the notebook it is a section of, outermost first. */
     fun folderLocks(id: String?): List<Pair<String, Lock>> = path(id).mapNotNull { f -> f.lock?.let { f.id to it } }
 
@@ -403,6 +478,7 @@ class Library(
             if (f.favorite) o.put("fav", true)
             if (f.hidden) o.put("hidden", true)
             f.lock?.let { o.put("lock", it.toJson()) }
+            if (f.trashedAt > 0) o.put("trashed", f.trashedAt)
             fs.put(o)
         }
         val ns = JSONObject()
@@ -416,6 +492,7 @@ class Library(
             if (p.authorShort.isNotEmpty()) o.put("authorShort", p.authorShort)
             if (p.hidden) o.put("hidden", true)
             p.lock?.let { o.put("lock", it.toJson()) }
+            if (p.trashedAt > 0) o.put("trashed", p.trashedAt)
             ns.put(id, o)
         }
         val root = JSONObject().put("version", 1).put("folders", fs).put("notes", ns)
@@ -442,6 +519,7 @@ class Library(
                         favorite = o.optBoolean("fav", false),
                         hidden = o.optBoolean("hidden", false),
                         lock = Lock.fromJson(o.optJSONObject("lock")),
+                        trashedAt = o.optLong("trashed", 0L),
                     )
                 }
             }
@@ -464,6 +542,7 @@ class Library(
                         authorShort = o.optString("authorShort", ""),
                         hidden = o.optBoolean("hidden", false),
                         lock = Lock.fromJson(o.optJSONObject("lock")),
+                        trashedAt = o.optLong("trashed", 0L),
                     )
                 }
             }

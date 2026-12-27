@@ -93,8 +93,46 @@ object PasswordDialogs {
     /**
      * Ask for the password of [lock] ([what] names the notebook, note or shelf). The dialog
      * stays open on a wrong password; [onOk] runs once it is right.
+     *
+     * With [biometric], a fingerprint / face set up for this password is asked for first (the
+     * password stays one tap away), and after a typed password the person may be offered to
+     * set one up ([offerBiometric]). Removing or changing a password always needs it typed.
      */
-    fun check(a: AppCompatActivity, title: CharSequence, what: CharSequence?, lock: Lock, onCancel: () -> Unit = {}, onOk: () -> Unit) {
+    fun check(
+        a: AppCompatActivity,
+        title: CharSequence,
+        what: CharSequence?,
+        lock: Lock,
+        onCancel: () -> Unit = {},
+        biometric: Boolean = true,
+        offerBiometric: Boolean = biometric,
+        onOk: () -> Unit,
+    ) {
+        if (biometric && BiometricUnlock.canUnlock(a, lock.keyId)) {
+            BiometricUnlock.unlock(
+                a, lock, title, what,
+                onKey = { key ->
+                    unlocked(a, Lock.Opened(lock, key, upgraded = false))
+                    key.fill(0)
+                    onOk()
+                },
+                onPassword = { askPassword(a, title, what, lock, onCancel, false, onOk) },
+                onCancel = onCancel,
+            )
+            return
+        }
+        askPassword(a, title, what, lock, onCancel, biometric && offerBiometric, onOk)
+    }
+
+    private fun askPassword(
+        a: AppCompatActivity,
+        title: CharSequence,
+        what: CharSequence?,
+        lock: Lock,
+        onCancel: () -> Unit,
+        offerBiometric: Boolean,
+        onOk: () -> Unit,
+    ) {
         val (l, e) = field(a, R.string.password)
         var ok = false
         val dialog = MaterialAlertDialogBuilder(a)
@@ -125,7 +163,7 @@ object PasswordDialogs {
                         ok = true
                         unlocked(a, opened)
                         dialog.dismiss()
-                        onOk()
+                        if (offerBiometric) BiometricUnlock.offer(a, opened.lock, opened.key, what, onOk) else onOk()
                     } else {
                         l.error = a.getString(R.string.password_wrong)
                         e.selectAll()
@@ -174,7 +212,8 @@ object PasswordDialogs {
                 return
             }
             val (id, lock) = pending[i]
-            check(a, title, names(id), lock, onCancel) {
+            // Deleting accepts a fingerprint too, but isn't the moment to offer setting one up.
+            check(a, title, names(id), lock, onCancel, offerBiometric = remember) {
                 if (remember) Vault.unlock(id)
                 next(i + 1)
             }

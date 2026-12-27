@@ -1028,11 +1028,11 @@ class NoteCanvasView @JvmOverloads constructor(
         val snapped = snapFit
         if (gesture == Gesture.DRAW && snapped != null) {
             drawSnapPreview(canvas, snapped)
-        } else if (gesture == Gesture.DRAW && liveCount > 0) {
+        } else if (gesture == Gesture.DRAW && liveCount > 0 && !frontActive) {
             // Shown smoothed exactly as it will be kept, so nothing jumps on lift.
             val t = liveTool()
-            val pts = if (liveCount >= 3) InkStyle.smooth(livePoints.copyOf(liveCount * 3)) else livePoints
-            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, pts, liveCount)
+            val pts = displayPoints()
+            renderer.drawInk(canvas, t, renderer.inkColor(t, liveColor), liveWidth, pts, pts.size / 3)
         }
         if (renderer.hiddenStrokeIds.isNotEmpty()) {
             // Lassoed ink being moved: drawn here, transformed, instead of in the page layer.
@@ -1294,6 +1294,8 @@ class NoteCanvasView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val d = document ?: return false
+        // The pen's next few points are predicted from how it moves, to draw a little ahead of it.
+        if (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) runCatching { predictor().record(event) }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> onDown(event, d, 0)
             MotionEvent.ACTION_POINTER_DOWN -> onPointerDown(event, d)
@@ -1453,7 +1455,10 @@ class NoteCanvasView @JvmOverloads constructor(
                 addLivePoint(px, py, pressureOf(ev, index, isStylus))
                 snapFit = null
                 watchHold(x, y)
-                invalidate()
+                // Pen moves are delivered as they happen rather than once per frame.
+                requestUnbufferedDispatch(ev)
+                startFrontInk()
+                if (frontActive) renderFrontInk() else invalidate()
             }
             else -> gesture = Gesture.PAN
         }
@@ -1666,7 +1671,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 }
                 addLivePoint(toPageX(x), toPageY(y), pressureOf(ev, idx, isStylus))
                 if (snapFit == null && hypot(x - holdX, y - holdY) > HOLD_SLOP_DP * density) watchHold(x, y)
-                invalidate()
+                if (frontActive) renderFrontInk() else invalidate()
             }
             Gesture.ERASE -> {
                 for (h in 0 until ev.historySize) {
@@ -1914,6 +1919,7 @@ class NoteCanvasView @JvmOverloads constructor(
         removeCallbacks(holdRunnable)
         snapFit = null
         liveCount = 0
+        stopFrontInk(now = true)
         endGesture()
     }
 
@@ -1930,6 +1936,109 @@ class NoteCanvasView @JvmOverloads constructor(
             baseValid = false
         }
         invalidate()
+    }
+
+    // ------------------------------------------------------------------ low-latency ink
+
+    /**
+     * The layer that draws the line being written straight to the screen ([FrontInkLayer],
+     * Android 10+, when turned on in the settings). Null: the canvas draws it, as before.
+     */
+    var frontInk: FrontInkLayer? = null
+        set(value) {
+            field?.release()
+            field = value
+            frontActive = false
+        }
+
+    /** The stroke in progress is on [frontInk], not drawn by the canvas. */
+    private var frontActive = false
+    /** Where the last frame's changing tail was (view pixels), to wipe it on the next one. */
+    private val frontTail = RectF()
+    private val frontScratch = RectF()
+    /** Points drawn as of the last frame (those well before it no longer change). */
+    private var frontDrawn = 0
+    /** Bumped by every new stroke, so a late "hide" never hides the next one. */
+    private var frontGen = 0
+
+    private var motionPredictor: androidx.input.motionprediction.MotionEventPredictor? = null
+
+    private fun predictor() =
+        motionPredictor ?: androidx.input.motionprediction.MotionEventPredictor.newInstance(this).also { motionPredictor = it }
+
+    private fun startFrontInk() {
+        frontGen++
+        val layer = frontInk
+        // The highlighter is see-through: drawn twice for a moment it would darken, so it stays on the canvas.
+        frontActive = layer != null && layer.ready && tool == Tool.PEN
+        if (!frontActive) return
+        layer!!.hide()
+        frontTail.setEmpty()
+        frontDrawn = 0
+    }
+
+    /** Draw what changed of the stroke in progress (and its predicted tip) on the fast layer. */
+    private fun renderFrontInk() {
+        val layer = frontInk ?: return
+        if (!frontActive || liveCount == 0) return
+        val pts = displayPoints()
+        val n = pts.size / 3
+        // Smoothing still moves the last few points; everything before them is final.
+        val from = (frontDrawn - SETTLE_POINTS).coerceIn(0, n - 1)
+        val r = frontScratch
+        r.set(toScreenX(pts[from * 3]), toScreenY(pts[from * 3 + 1]), toScreenX(pts[from * 3]), toScreenY(pts[from * 3 + 1]))
+        for (i in from + 1 until n) r.union(toScreenX(pts[i * 3]), toScreenY(pts[i * 3 + 1]))
+        val pad = liveWidth * scale * 1.5f + 3f * density
+        r.inset(-pad, -pad)
+        val dirty = RectF(r)
+        if (!frontTail.isEmpty) dirty.union(frontTail)
+        frontTail.set(r)
+        frontDrawn = liveCount
+        val t = liveTool()
+        layer.draw(FrontInkLayer.Frame(t, renderer.inkColor(t, liveColor), liveWidth, pts, n, tx, ty, scale, dirty))
+    }
+
+    /**
+     * The stroke is finished (or cancelled): hide the fast layer, [now] or once the canvas has
+     * put the finished stroke on screen (two frames), so it never blinks.
+     */
+    private fun stopFrontInk(now: Boolean) {
+        if (!frontActive) return
+        frontActive = false
+        val layer = frontInk ?: return
+        if (now) {
+            layer.hide()
+            return
+        }
+        val gen = frontGen
+        postOnAnimation { postOnAnimation { if (gen == frontGen && !frontActive) layer.hide() } }
+    }
+
+    /**
+     * The stroke in progress as shown: smoothed as it will be kept, plus a few points where a
+     * stylus is predicted to be next (shown only; never kept).
+     */
+    private fun displayPoints(): FloatArray {
+        val live = livePoints.copyOf(liveCount * 3)
+        val smoothed = if (liveCount >= 3) InkStyle.smooth(live) else live
+        if (!drawingWithStylus || liveCount < 2) return smoothed
+        val predicted = runCatching { predictor().predict() }.getOrNull() ?: return smoothed
+        try {
+            val k = predicted.historySize + 1
+            if (k <= 0) return smoothed
+            val p = livePoints[(liveCount - 1) * 3 + 2]
+            val out = smoothed.copyOf(smoothed.size + k.coerceAtMost(MAX_PREDICTED) * 3)
+            var j = smoothed.size
+            for (h in 0 until k.coerceAtMost(MAX_PREDICTED)) {
+                val sx = if (h < predicted.historySize) predicted.getHistoricalX(0, h) else predicted.getX(0)
+                val sy = if (h < predicted.historySize) predicted.getHistoricalY(0, h) else predicted.getY(0)
+                out[j] = toPageX(sx); out[j + 1] = toPageY(sy); out[j + 2] = p
+                j += 3
+            }
+            return out
+        } finally {
+            predicted.recycle()
+        }
     }
 
     // ------------------------------------------------------------------ ink helpers
@@ -1963,6 +2072,7 @@ class NoteCanvasView @JvmOverloads constructor(
         snapFit = null
         removeCallbacks(holdRunnable)
         if (fit != null) {
+            stopFrontInk(now = true)
             if (stroke.tool.isHighlighter) {
                 // Highlighter stays highlighter ink, just straight.
                 if (fit.kind == ShapeKind.LINE) stroke = SmartInk.straightened(stroke, fit)
@@ -1980,6 +2090,7 @@ class NoteCanvasView @JvmOverloads constructor(
         liveCount = 0
         appendToBase(stroke)
         changed(rebuildBase = !baseValid)
+        stopFrontInk(now = false)
     }
 
     private fun eraseAt(px: Float, py: Float, d: NoteDocument) {
@@ -2091,6 +2202,8 @@ class NoteCanvasView @JvmOverloads constructor(
         if (!SmartInk.worthSnapping(fit, liveWidth)) return
         if (liveTool().isHighlighter && fit.kind != ShapeKind.LINE) return
         snapFit = fit
+        // The canvas shows the shape preview; the fast layer steps aside.
+        stopFrontInk(now = true)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         invalidate()
     }
@@ -2438,6 +2551,10 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val AUDIO_TAP_RADIUS_DP = 16f
         /** Hold the pen this long at the end of a stroke to snap it to a shape. */
         private const val HOLD_TO_SNAP_MS = 550L
+        /** Points at the end of a stroke that smoothing can still move. */
+        private const val SETTLE_POINTS = 6
+        /** Most predicted points drawn ahead of a stylus. */
+        private const val MAX_PREDICTED = 8
         /** Movement (dp) that still counts as holding still. */
         private const val HOLD_SLOP_DP = 4f
         const val MIN_OBJECT_SIZE = 40f

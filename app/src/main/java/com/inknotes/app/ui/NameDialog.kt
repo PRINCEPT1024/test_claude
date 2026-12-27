@@ -32,8 +32,11 @@ object NameDialog {
         authorShort: String = "",
         withAuthor: Boolean = true,
         extra: View? = null,
+        okText: CharSequence? = null,
+        onCancel: () -> Unit = {},
         onOk: (Result) -> Unit,
     ) {
+        var done = false
         val d = a.resources.displayMetrics.density
         fun field(hint: CharSequence, value: String, helper: CharSequence? = null): Pair<TextInputLayout, TextInputEditText> {
             val l = TextInputLayout(a).apply {
@@ -69,9 +72,10 @@ object NameDialog {
         val dialog = MaterialAlertDialogBuilder(a)
             .setTitle(title)
             .setView(column)
-            .setPositiveButton(android.R.string.ok, null)
+            .setPositiveButton(okText ?: a.getString(android.R.string.ok), null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
+        dialog.setOnDismissListener { if (!done) onCancel() }
 
         fun needsShort() = withAuthor && Authors.needsShort(authorE.text.toString())
         fun refresh() {
@@ -100,6 +104,7 @@ object NameDialog {
                 }
                 val au = if (withAuthor) authorE.text.toString().trim() else ""
                 val sh = if (Authors.needsShort(au)) shortE.text.toString().trim() else ""
+                done = true
                 dialog.dismiss()
                 onOk(Result(n, au, sh))
             }

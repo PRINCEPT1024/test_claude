@@ -27,6 +27,11 @@
             app:showAsAction="never" />
 
         <item
+            android:id="@+id/action_trash"
+            android:title="@string/trash"
+            app:showAsAction="never" />
+
+        <item
             android:id="@+id/action_hidden_password"
             android:title="@string/hidden_password_change"
             android:visible="false"
@@ -37,6 +42,13 @@
         <item
             android:id="@+id/action_theme"
             android:title="@string/theme"
+            app:showAsAction="never" />
+
+        <item
+            android:id="@+id/action_biometric"
+            android:checkable="true"
+            android:title="@string/biometric_setting"
+            android:visible="false"
             app:showAsAction="never" />
 
         <item

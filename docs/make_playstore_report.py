@@ -748,7 +748,8 @@ story.append(table([
     ["SCHEDULE_EXACT_ALARM", "Focus timer rings on time.", "No declaration; user-granted on Android 14+ (M4)."],
     ["RECEIVE_BOOT_COMPLETED", "Restore the focus timer and reminders after a restart.", "None."],
     ["INTERNET, ACCESS_NETWORK_STATE", "Handwriting model download (ML Kit).", "None."],
-    ["WAKE_LOCK", "Added by WorkManager (daily backup).", "None."],
+    ["WAKE_LOCK", "Added by WorkManager (daily backup, reading words in pictures).", "None."],
+    ["USE_BIOMETRIC, USE_FINGERPRINT", "Optional fingerprint / face unlock of protected notebooks (added by androidx.biometric).", "None: normal permissions, no declaration."],
 ], [0.3, 0.38, 0.32]))
 story.append(Spacer(1, 4))
 story.append(P("There is no location, contacts, camera, storage, phone, SMS, accessibility service, "
@@ -758,7 +759,8 @@ story.append(H2("Where data goes"))
 story.append(table([
     ["Data", "Leaves the phone?", "Where to / when"],
     ["Notes, ink, pictures, PDFs, recordings, flashcards", "No", "Stored privately in the app; protected notes are encrypted."],
-    ["Device model, OS version, handwriting languages", "Yes, automatically", "Google, via ML Kit (diagnostics). Models are also downloaded from Google."],
+    ["Device model, OS version, handwriting languages", "Yes, automatically", "Google, via ML Kit (diagnostics), for handwriting and for text recognition in pictures and PDFs (through Google Play services). Models are also downloaded from Google. The pictures and pages themselves stay on the phone."],
+    ["Fingerprint / face", "No", "Checked by Android only. The app keeps a key sealed in the Android Keystore, never backed up."],
     ["Dictation audio", "Possibly", "The phone's speech service, often Google (M2). The app itself doesn't send it."],
     ["Backups", "Only where the user chooses", "A file the user picks (for example in Google Drive); protected notes stay encrypted. Also Android's own backup: notes and settings only, encrypted with the screen lock (H1)."],
     ["Shared exports", "Only when the user shares", "Whatever app the user picks in the share sheet."],

@@ -57,6 +57,7 @@ import com.inknotes.app.export.NoteShare
 import com.inknotes.app.model.Shelf
 import com.inknotes.app.model.SortOrder
 import com.inknotes.app.model.Sorting
+import com.inknotes.app.model.Trash
 import com.inknotes.app.model.newId
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -245,14 +246,19 @@ class MainActivity : AppCompatActivity() {
     private fun refresh() {
         lifecycleScope.launch {
             val (n, lib, cards) = withContext(repo.dispatcher) {
+                repo.purgeTrash()
                 val all = repo.listNotes()
                 repo.updateLibrary { it.prune(all.map { s -> s.id }.toSet()) }
-                Triple(all, Library.fromJson(repo.library().toJson()), repo.deck().all.isNotEmpty())
+                val lib = Library.fromJson(repo.library().toJson())
+                // Fingerprint unlock forgets passwords that were changed or removed.
+                BiometricUnlock.prune(this@MainActivity, lib.locksByKey().keys)
+                // What is in Recently deleted is shown only there.
+                Triple(all.filter { !lib.isNoteTrashed(it.id) }, lib, repo.deck().all.isNotEmpty())
             }
             notes = n
             library = lib
             if (cards != hasCards) { hasCards = cards; invalidateOptionsMenu() }
-            if (folderId != null && library.folder(folderId) == null) folderId = null
+            if (folderId != null && (library.folder(folderId) == null || library.isFolderTrashed(folderId))) folderId = null
             // Back from the background: the hidden shelf and protected notebooks are locked again.
             if (hiddenView && !Vault.hiddenShelf) hiddenView = false
             val fid = folderId
@@ -347,7 +353,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!q.isEmpty) {
             val folders = if (q.words.isEmpty()) emptyList() else
-                library.folders.filter { f -> !library.isFolderHidden(f.id) && q.words.all { it in NoteSearch.fold(f.name) } }
+                library.liveFolders().filter { f -> !library.isFolderHidden(f.id) && q.words.all { it in NoteSearch.fold(f.name) } }
             // Protected notes are found by their title only; hidden ones not at all.
             val found = visibleNotes().filter {
                 val text = if (library.isNoteProtected(it.id)) "" else it.text
@@ -401,7 +407,7 @@ class MainActivity : AppCompatActivity() {
             Mode.FAVORITES -> {
                 // Favourite notebooks first, then favourite notes.
                 val favFolders = Sorting.folders(
-                    library.folders.filter { it.favorite && !library.isFolderHidden(it.id) }, order, Sorting.folderDates(library, notes),
+                    library.liveFolders().filter { it.favorite && !library.isFolderHidden(it.id) }, order, Sorting.folderDates(library, notes),
                 )
                 if (favFolders.isNotEmpty()) {
                     rows += Row.Header(getString(R.string.header_notebooks))
@@ -912,6 +918,7 @@ class MainActivity : AppCompatActivity() {
             menu.add(1, 3, 2, R.string.edit_tags)
             menu.add(1, 4, 3, if (p.favorite) R.string.unfavorite else R.string.favorite)
             menu.add(2, 6, 4, R.string.share_as)
+            if (SideBySide.worthOffering(this@MainActivity)) menu.add(2, 10, 5, R.string.beside_open_note)
             menu.add(3, 7, 5, if (p.lock == null) R.string.protect else R.string.unprotect)
             if (p.lock != null) menu.add(3, 9, 6, R.string.change_password)
             menu.add(3, 8, 7, if (p.hidden) R.string.unhide else R.string.hide)
@@ -920,6 +927,7 @@ class MainActivity : AppCompatActivity() {
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     6 -> shareNote(note)
+                    10 -> SideBySide.open(this@MainActivity, note.id)
                     1 -> unlockThen(locks) { rename(note) }
                     2 -> unlockThen(locks) { showMoveDialog(note) }
                     3 -> showTagsDialog(note)
@@ -950,7 +958,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Removing a password needs that password. */
     private fun unprotect(id: String, lock: com.inknotes.app.model.Lock, change: (Library) -> Unit) =
-        PasswordDialogs.check(this, getString(R.string.unprotect), getString(R.string.password_for, nameOf(id)), lock) {
+        PasswordDialogs.check(this, getString(R.string.unprotect), getString(R.string.password_for, nameOf(id)), lock, biometric = false) {
             editLibrary(change)
             snack(getString(R.string.unprotected))
         }
@@ -960,7 +968,7 @@ class MainActivity : AppCompatActivity() {
      * the new one twice. Its notes are re-keyed to the new password (their files stay as they are).
      */
     private fun changePassword(id: String, old: com.inknotes.app.model.Lock, name: String, put: (Library, com.inknotes.app.model.Lock) -> Unit) =
-        PasswordDialogs.check(this, getString(R.string.change_password_title), getString(R.string.password_current_for, name), old) {
+        PasswordDialogs.check(this, getString(R.string.change_password_title), getString(R.string.password_current_for, name), old, biometric = false) {
             PasswordDialogs.create(this, getString(R.string.protect_title, name), getString(R.string.protect_warning)) { new ->
                 editLibrary { lib -> put(lib, new) }
                 snack(getString(R.string.password_changed))
@@ -970,7 +978,7 @@ class MainActivity : AppCompatActivity() {
     /** Hidden shelf ⋮ → Change hidden shelf password…: the current one, then the new one. */
     private fun changeHiddenShelfPassword() {
         val old = library.hiddenShelfLock ?: return
-        PasswordDialogs.check(this, getString(R.string.hidden_password_change), getString(R.string.hidden_password_current), old) {
+        PasswordDialogs.check(this, getString(R.string.hidden_password_change), getString(R.string.hidden_password_current), old, biometric = false) {
             PasswordDialogs.create(this, getString(R.string.hidden_password_new), getString(R.string.hidden_setup_msg)) { new ->
                 Vault.hiddenShelf = true
                 editLibrary { lib -> lib.hiddenShelfLock = new }
@@ -1126,11 +1134,12 @@ class MainActivity : AppCompatActivity() {
     private fun askDelete(note: NoteSummary) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_note_q)
-            .setMessage(R.string.delete_note_msg)
+            .setMessage(resources.getQuantityString(R.plurals.delete_note_msg, Trash.KEEP_DAYS, Trash.KEEP_DAYS))
             .setPositiveButton(R.string.delete) { _, _ ->
                 lifecycleScope.launch {
-                    withContext(repo.dispatcher) { repo.delete(note.id) }
+                    withContext(repo.dispatcher) { repo.trashNote(note.id) }
                     refresh()
+                    undoSnack(getString(R.string.trash_moved_note)) { it.restoreNote(note.id) }
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -1257,13 +1266,27 @@ class MainActivity : AppCompatActivity() {
     private fun askDeleteFolder(f: Folder) {
         MaterialAlertDialogBuilder(this)
             .setTitle(getString(R.string.delete_folder_q, f.name))
-            .setMessage(R.string.delete_folder_msg)
-            .setPositiveButton(R.string.delete) { _, _ -> editLibrary { it.deleteFolder(f.id) } }
+            .setMessage(resources.getQuantityString(R.plurals.delete_folder_msg, Trash.KEEP_DAYS, Trash.KEEP_DAYS))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                lifecycleScope.launch {
+                    withContext(repo.dispatcher) { repo.trashFolder(f.id) }
+                    refresh()
+                    undoSnack(getString(R.string.trash_moved_folder, f.name)) { it.restoreFolder(f.id) }
+                }
+            }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
     // ------------------------------------------------------------------ backup
+
+    /** "Moved to Recently deleted", with Undo. */
+    private fun undoSnack(text: String, undo: (Library) -> Unit) {
+        Snackbar.make(findViewById(R.id.root), text, Snackbar.LENGTH_LONG)
+            .setAnchorView(fab)
+            .setAction(R.string.undo) { editLibrary(undo) }
+            .show()
+    }
 
     private fun snack(text: String) {
         Snackbar.make(findViewById(R.id.root), text, Snackbar.LENGTH_LONG).setAnchorView(fab).show()
@@ -1399,6 +1422,10 @@ class MainActivity : AppCompatActivity() {
         } else {
             menu.findItem(R.id.action_hidden_shelf)?.isVisible = !hiddenView
             menu.findItem(R.id.action_hidden_password)?.isVisible = hiddenView && library.hiddenShelfLock != null
+            menu.findItem(R.id.action_biometric)?.apply {
+                isVisible = BiometricUnlock.hasHardware(this@MainActivity)
+                isChecked = isVisible && BiometricUnlock.isOn(this@MainActivity)
+            }
             menu.findItem(R.id.action_review)?.isVisible = hasCards
         }
         androidx.core.view.MenuCompat.setGroupDividerEnabled(menu, true)
@@ -1414,7 +1441,14 @@ class MainActivity : AppCompatActivity() {
             R.id.action_hidden_shelf -> openHiddenShelf()
             R.id.action_hidden_password -> changeHiddenShelfPassword()
             R.id.action_theme -> ThemeSettings.showDialog(this)
+            R.id.action_biometric -> {
+                val on = !BiometricUnlock.isOn(this)
+                BiometricUnlock.setOn(this, on)
+                snack(getString(if (on) R.string.biometric_setting_on else R.string.biometric_setting_off))
+                invalidateOptionsMenu()
+            }
             R.id.action_privacy -> PrivacyPolicy.show(this)
+            R.id.action_trash -> startActivity(android.content.Intent(this, TrashActivity::class.java))
             R.id.action_review -> reviewDueCards()
             else -> return super.onOptionsItemSelected(item)
         }
@@ -1442,7 +1476,8 @@ class MainActivity : AppCompatActivity() {
             val due = withContext(repo.dispatcher) {
                 val existing = repo.listNotes().map { it.id }.toSet()
                 if (repo.deck().all.any { it.noteId !in existing }) repo.updateDeck { it.prune(existing) }
-                Srs.dueToday(repo.deck().all, System.currentTimeMillis())
+                val lib = repo.library()
+                Srs.dueToday(repo.deck().all.filter { !lib.isNoteTrashed(it.noteId) }, System.currentTimeMillis())
             }
             StudyDialogs.review(this@MainActivity, repo, due, getString(R.string.cards_due_title))
         }

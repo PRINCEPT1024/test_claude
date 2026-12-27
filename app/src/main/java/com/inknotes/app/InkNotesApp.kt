@@ -11,6 +11,10 @@ class InkNotesApp : Application() {
         ThemeSettings.apply(this)
         // Passwords are asked again whenever the app comes back from the background.
         Vault.watch(this)
+        // Words in pictures and PDF pages are read in the background, so search finds them.
+        val repo = com.inknotes.app.data.NoteRepository.get(this)
+        repo.onMediaAdded = { runCatching { com.inknotes.app.data.TextScanner.schedule(this) } }
+        repo.onMediaAdded?.invoke()
         // The AI study tools are gone: forget any Claude API key an earlier version saved.
         runCatching { deleteSharedPreferences(LEGACY_AI_PREFS) }
     }
